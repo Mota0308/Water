@@ -2,7 +2,9 @@
 nixPkgs = ["nodejs_20"]
 
 [phases.install]
-cmds = ["npm ci || npm install", "npm run build:pos-ui"]
+# POS UI is committed under store-web/pos-ui/; skip rebuild so production install
+# does not need TypeScript/Vite (often omitted when NODE_ENV=production).
+cmds = ["npm ci || npm install"]
 
 [start]
 cmd = "npm start"
