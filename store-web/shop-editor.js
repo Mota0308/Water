@@ -16,7 +16,7 @@ async function api(path, opts) {
   return data;
 }
 function blankFrame() {
-  return { id: 'f' + Date.now().toString(36), x: 8, y: 24 + page.frames.length * 20, w: 36, h: 180, kind: 'text', link: '', text: '新框架', bold: false, align: 'left', fontSize: 18, imageUrl: '' };
+  return { id: 'f' + Date.now().toString(36), x: 8, y: 24 + page.frames.length * 20, w: 36, h: 180, kind: 'text', link: '', text: '新框架', bold: false, align: 'left', fontSize: 18, imageUrl: '', slides: [], productIds: [] };
 }
 function paint(options = {}) {
   const canvas = document.getElementById('canvas');
@@ -33,7 +33,8 @@ function paint(options = {}) {
     preview.style.fontWeight = frame.bold ? '700' : '500';
     preview.style.textAlign = frame.align;
     preview.style.fontSize = frame.fontSize + 'px';
-    preview.textContent = frame.kind === 'image' ? (frame.imageUrl || '圖片') : frame.kind === 'products' ? '商品目錄' : (frame.text || '空白');
+    const labels = { image: '圖片', products: '商品目錄', carousel: '輪播', picks: '指定商品', categories: '分類入口' };
+    preview.textContent = labels[frame.kind] || (frame.text || '空白');
     const handle = document.createElement('div');
     handle.className = 'handle';
     el.append(preview, handle);
@@ -43,6 +44,8 @@ function paint(options = {}) {
   document.getElementById('title').value = page.title;
   document.getElementById('slug').value = page.slug;
   document.getElementById('isHome').checked = !!page.isHome;
+  const notice = document.getElementById('notice');
+  if (notice && document.activeElement !== notice) notice.value = page.notice || '';
   const sel = document.getElementById('pages');
   sel.innerHTML = pages.map((p) => `<option value="${p.id || ''}">${p.title}${p.isHome ? '（首頁）' : ''}</option>`).join('');
   if (page.id) sel.value = page.id;
@@ -61,6 +64,9 @@ function renderInspector() {
       <option value="text">文字</option>
       <option value="image">圖片</option>
       <option value="products">商品目錄</option>
+      <option value="carousel">輪播</option>
+      <option value="picks">指定商品</option>
+      <option value="categories">分類入口</option>
       <option value="empty">空白</option>
     </select>
     <label>文字</label>
@@ -72,6 +78,10 @@ function renderInspector() {
     <input id="fontSize" type="number" min="12" max="64" />
     <label>圖片網址</label>
     <input id="imageUrl" type="text" />
+    <label>輪播（每行：圖片網址 | 連結）</label>
+    <textarea id="slides"></textarea>
+    <label>指定商品（每行一個貨號）</label>
+    <textarea id="productIds"></textarea>
     <label>超連結（/shop.html?page=代稱 或 https://）</label>
     <input id="link" type="text" />
     <button id="remove" type="button">刪除此框架</button>
@@ -81,7 +91,9 @@ function renderInspector() {
   box.querySelector('#bold').checked = frame.bold;
   box.querySelector('#align').value = frame.align;
   box.querySelector('#fontSize').value = frame.fontSize;
-  box.querySelector('#imageUrl').value = frame.imageUrl;
+  box.querySelector('#imageUrl').value = frame.imageUrl || '';
+  box.querySelector('#slides').value = (frame.slides || []).map((s) => s.link ? `${s.imageUrl} | ${s.link}` : s.imageUrl).join('\n');
+  box.querySelector('#productIds').value = (frame.productIds || []).join('\n');
   box.querySelector('#link').value = frame.link;
   box.querySelectorAll('input,select,textarea').forEach((el) => {
     el.addEventListener('input', () => {
@@ -91,6 +103,11 @@ function renderInspector() {
       frame.align = box.querySelector('#align').value;
       frame.fontSize = Number(box.querySelector('#fontSize').value) || 18;
       frame.imageUrl = box.querySelector('#imageUrl').value.trim();
+      frame.slides = box.querySelector('#slides').value.split('\n').map((line) => {
+        const parts = line.split('|');
+        return { imageUrl: (parts[0] || '').trim(), link: (parts[1] || '').trim() };
+      }).filter((s) => s.imageUrl);
+      frame.productIds = box.querySelector('#productIds').value.split('\n').map((s) => s.trim()).filter(Boolean);
       frame.link = box.querySelector('#link').value.trim();
       paint({ keepInspector: true });
     });
@@ -132,6 +149,7 @@ function readPageFields() {
   page.title = document.getElementById('title').value.trim() || '未命名頁面';
   page.slug = document.getElementById('slug').value.trim().toLowerCase();
   page.isHome = document.getElementById('isHome').checked;
+  page.notice = document.getElementById('notice').value.trim();
 }
 document.getElementById('addFrame').onclick = () => {
   page.frames.push(blankFrame());
@@ -139,7 +157,7 @@ document.getElementById('addFrame').onclick = () => {
   paint();
 };
 document.getElementById('addPage').onclick = () => {
-  page = { id: '', title: '新頁面', slug: 'page' + Date.now().toString(36).slice(-4), isHome: pages.length === 0, frames: [] };
+  page = { id: '', title: '新頁面', slug: 'page' + Date.now().toString(36).slice(-4), isHome: pages.length === 0, notice: '', frames: [] };
   pages = pages.concat(page);
   selected = null;
   paint();
@@ -170,7 +188,7 @@ document.getElementById('save').onclick = async () => {
   try {
     const data = await api('/api/shop/pages');
     pages = data.pages || [];
-    if (!pages.length) page = { id: '', title: '首頁', slug: 'home', isHome: true, frames: [] };
+    if (!pages.length) page = { id: '', title: '首頁', slug: 'home', isHome: true, notice: '', frames: [] };
     else page = pages.find((p) => p.isHome) || pages[0];
     paint();
   } catch (err) {

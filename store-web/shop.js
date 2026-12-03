@@ -78,6 +78,12 @@ function renderLines() {
     `小計 ${money(sub)}　運費 ${money(ship)}　合計 ${money(sub + ship)}（滿 ${money(state.freeShippingFrom)} 送貨免運）`;
 }
 document.getElementById('grid').addEventListener('click', (e) => {
+  const cat = e.target?.dataset?.shopCat;
+  if (cat && state.page) {
+    state.category = state.category === cat ? '全部' : cat;
+    renderPublished(state.page);
+    return;
+  }
   const id = e.target?.dataset?.id;
   if (!id) return;
   const p = state.products.find((x) => x.id === id);
@@ -157,18 +163,60 @@ function productCard(p) {
       </div>
     </article>`;
 }
+function pickedProducts(frame) {
+  const wanted = new Set((frame.productIds || []).map((id) => String(id).toLowerCase()));
+  if (!wanted.size) return [];
+  return state.products.filter((p) => wanted.has(String(p.id).toLowerCase()) || wanted.has(String(p.sku || '').toLowerCase()));
+}
+function categoryNames() {
+  return [...new Set(state.products.map((p) => p.category).filter(Boolean))];
+}
+function stopCarousels() {
+  (state.timers || []).forEach((id) => clearInterval(id));
+  state.timers = [];
+}
+function mountCarousel(el, frame) {
+  const slides = frame.slides || [];
+  if (!slides.length) {
+    el.textContent = '輪播';
+    return;
+  }
+  let index = 0;
+  const img = document.createElement('img');
+  img.alt = '';
+  img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block';
+  el.appendChild(img);
+  function show() {
+    const slide = slides[index % slides.length];
+    img.src = slide.imageUrl;
+    el.onclick = () => { if (slide.link) location.href = slide.link; };
+    el.style.cursor = slide.link ? 'pointer' : 'default';
+  }
+  show();
+  if (slides.length > 1) state.timers.push(setInterval(() => { index += 1; show(); }, 4000));
+}
 function renderPublished(page) {
   state.page = page;
+  stopCarousels();
   document.querySelector('header h1').textContent = page.title || '網購';
+  let bar = document.getElementById('notice-bar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'notice-bar';
+    bar.style.cssText = 'background:#0f6e56;color:#fff;text-align:center;padding:8px 12px;font-size:14px';
+    document.body.insertBefore(bar, document.querySelector('main'));
+  }
+  bar.textContent = page.notice || '';
+  bar.style.display = page.notice ? 'block' : 'none';
   document.getElementById('cats').style.display = 'none';
   const grid = document.getElementById('grid');
   grid.style.display = 'block';
   grid.innerHTML = '<div id="board" style="position:relative;min-height:1100px;background:#fff;border-radius:16px"></div>';
   const board = document.getElementById('board');
-  const hasProducts = page.frames.some((frame) => frame.kind === 'products');
+  const hasProducts = page.frames.some((frame) => frame.kind === 'products' || frame.kind === 'picks');
   document.getElementById('cartBtn').style.display = hasProducts ? '' : 'none';
   page.frames.forEach((frame) => {
-    const linked = frame.link && frame.kind !== 'products';
+    const linked = frame.link && !['products', 'picks', 'carousel', 'categories'].includes(frame.kind);
     const el = document.createElement(linked ? 'a' : 'div');
     if (linked) {
       el.href = frame.link;
@@ -186,8 +234,15 @@ function renderPublished(page) {
     el.style.fontSize = (frame.fontSize || 18) + 'px';
     if (frame.kind === 'image' && frame.imageUrl) {
       el.innerHTML = `<img alt="" src="${frame.imageUrl}" style="width:100%;height:100%;object-fit:cover">`;
+    } else if (frame.kind === 'carousel') {
+      mountCarousel(el, frame);
     } else if (frame.kind === 'products') {
       el.innerHTML = `<div class="grid">${filtered().map(productCard).join('') || '<p class="empty">沒有符合的商品。</p>'}</div>`;
+    } else if (frame.kind === 'picks') {
+      const rows = pickedProducts(frame);
+      el.innerHTML = `<div class="grid">${rows.map(productCard).join('') || '<p class="empty">尚未指定商品。</p>'}</div>`;
+    } else if (frame.kind === 'categories') {
+      el.innerHTML = `<div class="cats">${categoryNames().map((name) => `<button type="button" data-shop-cat="${name}">${name}</button>`).join('')}</div>`;
     } else {
       el.textContent = frame.text || '';
     }

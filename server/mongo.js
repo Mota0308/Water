@@ -5286,13 +5286,29 @@ function clampNum(value, min, max, fallback) {
   return Math.min(max, Math.max(min, n));
 }
 
+function cleanShopLink(raw) {
+  const link = String(raw || '').trim().slice(0, 500);
+  if (!link) return '';
+  if (/^https?:\/\//i.test(link) || link.startsWith('/')) return link;
+  return '';
+}
+
+function cleanShopImage(raw) {
+  const imageUrl = String(raw || '').trim().slice(0, 800);
+  return /^https?:\/\//i.test(imageUrl) ? imageUrl : '';
+}
+
 function sanitizeShopFrame(raw, index) {
-  const kind = ['empty', 'text', 'image', 'products'].includes(raw?.kind) ? raw.kind : 'empty';
-  let link = String(raw?.link || '').trim().slice(0, 500);
-  if (link && !/^https?:\/\//i.test(link) && !link.startsWith('/')) link = '';
-  let imageUrl = String(raw?.imageUrl || '').trim().slice(0, 800);
-  if (imageUrl && !/^https?:\/\//i.test(imageUrl)) imageUrl = '';
+  const kind = ['empty', 'text', 'image', 'products', 'carousel', 'picks', 'categories'].includes(raw?.kind) ? raw.kind : 'empty';
   const align = ['left', 'center', 'right'].includes(raw?.align) ? raw.align : 'left';
+  const slides = (Array.isArray(raw?.slides) ? raw.slides : []).slice(0, 8).map((slide) => ({
+    imageUrl: cleanShopImage(slide?.imageUrl),
+    link: cleanShopLink(slide?.link),
+  })).filter((slide) => slide.imageUrl);
+  const productIds = (Array.isArray(raw?.productIds) ? raw.productIds : [])
+    .map((id) => String(id || '').trim())
+    .filter(Boolean)
+    .slice(0, 24);
   return {
     id: String(raw?.id || `f${index + 1}`).slice(0, 40),
     x: clampNum(raw?.x, 0, 92, 8),
@@ -5300,12 +5316,14 @@ function sanitizeShopFrame(raw, index) {
     w: clampNum(raw?.w, 8, 100, 30),
     h: clampNum(raw?.h, 48, 1400, 180),
     kind,
-    link,
+    link: cleanShopLink(raw?.link),
     text: String(raw?.text || '').slice(0, 4000),
     bold: !!raw?.bold,
     align,
     fontSize: clampNum(raw?.fontSize, 12, 64, 18),
-    imageUrl,
+    imageUrl: cleanShopImage(raw?.imageUrl),
+    slides,
+    productIds,
   };
 }
 
@@ -5315,6 +5333,7 @@ function publicShopPage(doc) {
     id: String(doc.id),
     slug: String(doc.slug || ''),
     title: String(doc.title || '未命名頁面'),
+    notice: String(doc.notice || ''),
     isHome: !!doc.isHome,
     frames: Array.isArray(doc.frames) ? doc.frames : [],
     updatedAt: doc.updatedAt || null,
@@ -5343,13 +5362,14 @@ export async function saveShopPage(payload = {}) {
   const id = String(payload.id || `page_${Date.now().toString(36)}`);
   if (!slug) slug = id.replace(/[^a-z0-9-]/g, '').slice(0, 40) || `p${Date.now().toString(36)}`;
   const frames = (Array.isArray(payload.frames) ? payload.frames : []).slice(0, 40).map(sanitizeShopFrame);
+  const notice = String(payload.notice || '').trim().slice(0, 200);
   const wantHome = !!payload.isHome;
   if (wantHome) await shopPagesCol().updateMany({ id: { $ne: id } }, { $set: { isHome: false } });
   const now = new Date();
   await shopPagesCol().updateOne(
     { id },
     {
-      $set: { id, slug, title, isHome: wantHome, frames, updatedAt: now },
+      $set: { id, slug, title, notice, isHome: wantHome, frames, updatedAt: now },
       $setOnInsert: { createdAt: now },
     },
     { upsert: true }
