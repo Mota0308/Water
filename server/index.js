@@ -78,6 +78,8 @@ import {
   listShopPages,
   getShopPageBySlug,
   saveShopPage,
+  getShopCanvasDraft,
+  saveShopCanvas,
   listShopMedia,
   createShopMediaFolder,
   deleteShopMediaFolder,
@@ -1630,6 +1632,26 @@ app.get('/api/shop/pages/:slug', async (req, res) => {
   }
 });
 
+app.get('/api/shop/canvas', requireAuth, async (req, res) => {
+  try {
+    const page = await getShopCanvasDraft(req.query.slug || '');
+    res.json({ page });
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
+app.post('/api/shop/canvas', requireAuth, async (req, res) => {
+  try {
+    const page = await saveShopCanvas(req.body || {}, !!req.body?.publish);
+    res.json({ page });
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
 app.post('/api/shop/pages', requireAuth, async (req, res) => {
   try {
     res.json({ page: await saveShopPage(req.body || {}) });
@@ -1755,6 +1777,7 @@ app.use(
         p.endsWith('shop.html') ||
         p.endsWith('/shop-editor.js') ||
         p.endsWith('shop-editor.html') ||
+        p.includes('/shop-canvas/') ||
         p.includes('/pos-ui/')
       ) {
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');

@@ -262,10 +262,19 @@ function renderPublished(page) {
   state.freeShippingFrom = Number(catalog.freeShippingFrom) || 300;
   if (pageRes.ok) {
     const data = await pageRes.json();
-    if (data.page && Array.isArray(data.page.frames) && data.page.frames.length) {
-      renderPublished(data.page);
-      renderCartButton();
-      renderLines();
+    const canvas = data.page?.canvas;
+    if (canvas && Array.isArray(canvas.blocks) && canvas.blocks.length && window.ShopCanvas) {
+      document.querySelector('header h1').textContent = canvas.title || '網購';
+      document.getElementById('cats').style.display = 'none';
+      const main = document.querySelector('main');
+      if (main) { main.style.maxWidth = 'none'; main.style.padding = '0'; }
+      const grid = document.getElementById('grid');
+      grid.innerHTML = '<div id="board" style="margin:0 auto"></div>';
+      const viewport = window.innerWidth < 760 ? 'mobile' : 'desktop';
+      ShopCanvas.render(document.getElementById('board'), canvas, viewport);
+      window.addEventListener('resize', () => {
+        ShopCanvas.render(document.getElementById('board'), canvas, window.innerWidth < 760 ? 'mobile' : 'desktop');
+      });
       return;
     }
   }

@@ -5337,9 +5337,116 @@ function publicShopPage(doc) {
     title: String(doc.title || '未命名頁面'),
     notice: String(doc.notice || ''),
     isHome: !!doc.isHome,
-    frames: Array.isArray(doc.frames) ? doc.frames : [],
+    canvas: doc.published || null,
     updatedAt: doc.updatedAt || null,
   };
+}
+
+function cleanColor(raw, fallback) {
+  const value = String(raw || '').trim();
+  return /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value) ? value : fallback;
+}
+
+function sanitizeCanvasBox(raw, fallback) {
+  return {
+    x: clampNum(raw?.x, -200, 4000, fallback.x),
+    y: clampNum(raw?.y, -200, 8000, fallback.y),
+    width: clampNum(raw?.width, 24, 2400, fallback.width),
+    height: clampNum(raw?.height, 24, 2400, fallback.height),
+  };
+}
+
+function sanitizeCanvasBlock(raw, index) {
+  const type = ['text', 'image', 'button', 'productCard'].includes(raw?.type) ? raw.type : 'text';
+  const defaults = {
+    text: { w: 280, h: 80 },
+    image: { w: 320, h: 200 },
+    button: { w: 180, h: 52 },
+    productCard: { w: 260, h: 320 },
+  }[type];
+  const fallback = { x: 40, y: 40 + index * 24, width: defaults.w, height: defaults.h };
+  const props = raw?.props || {};
+  return {
+    id: String(raw?.id || `block_${index + 1}`).slice(0, 40),
+    type,
+    zIndex: clampNum(raw?.zIndex, 1, 999, index + 1),
+    locked: !!raw?.locked,
+    visible: raw?.visible !== false,
+    desktop: sanitizeCanvasBox(raw?.desktop, fallback),
+    mobile: sanitizeCanvasBox(raw?.mobile, { x: 16, y: fallback.y, width: Math.min(343, defaults.w), height: defaults.h }),
+    props: {
+      text: String(props.text || '').slice(0, 2000),
+      fontSize: clampNum(props.fontSize, 12, 96, 18),
+      fontWeight: props.fontWeight === '700' ? '700' : '500',
+      align: ['left', 'center', 'right'].includes(props.align) ? props.align : 'left',
+      src: cleanShopImage(props.src),
+      alt: String(props.alt || '').slice(0, 200),
+      fit: ['cover', 'contain'].includes(props.fit) ? props.fit : 'cover',
+      label: String(props.label || '').slice(0, 80),
+      href: cleanShopLink(props.href),
+      name: String(props.name || '').slice(0, 120),
+      price: String(props.price || '').slice(0, 40),
+      sku: String(props.sku || '').slice(0, 80),
+    },
+    style: {
+      backgroundColor: cleanColor(raw?.style?.backgroundColor, type === 'button' ? '#142033' : 'transparent'),
+      color: cleanColor(raw?.style?.color, type === 'button' ? '#ffffff' : '#142033'),
+      borderRadius: clampNum(raw?.style?.borderRadius, 0, 80, 0),
+      opacity: clampNum(raw?.style?.opacity, 0, 1, 1),
+    },
+  };
+}
+
+function sanitizeCanvasDoc(raw = {}) {
+  return {
+    title: String(raw.title || '').trim().slice(0, 80) || '店面頁面',
+    canvas: {
+      desktopWidth: 1200,
+      mobileWidth: 375,
+      backgroundColor: cleanColor(raw.canvas?.backgroundColor, '#ffffff'),
+    },
+    blocks: (Array.isArray(raw.blocks) ? raw.blocks : []).slice(0, 80).map(sanitizeCanvasBlock),
+  };
+}
+
+export async function getShopCanvasDraft(slug) {
+  await connectMongo();
+  const key = String(slug || '').trim().toLowerCase();
+  const doc = key
+    ? await shopPagesCol().findOne({ slug: key })
+    : await shopPagesCol().findOne({ isHome: true });
+  if (!doc) return null;
+  return {
+    id: String(doc.id),
+    slug: String(doc.slug || ''),
+    title: String(doc.title || ''),
+    isHome: !!doc.isHome,
+    draft: doc.draft || sanitizeCanvasDoc({ title: doc.title, blocks: [] }),
+    published: !!doc.published,
+  };
+}
+
+export async function saveShopCanvas(payload = {}, publish = false) {
+  await connectMongo();
+  const draft = sanitizeCanvasDoc(payload.draft || payload);
+  const title = draft.title;
+  let slug = String(payload.slug || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40);
+  const id = String(payload.id || `page_${Date.now().toString(36)}`);
+  if (!slug) slug = 'home';
+  const clash = await shopPagesCol().findOne({ slug, id: { $ne: id } });
+  if (clash) throw new Error('這個網址代稱已有頁面');
+  const wantHome = payload.isHome !== false;
+  if (wantHome) await shopPagesCol().updateMany({ id: { $ne: id } }, { $set: { isHome: false } });
+  const now = new Date();
+  const $set = { id, slug, title, isHome: wantHome, draft, updatedAt: now, frames: [] };
+  if (publish) {
+    $set.published = draft;
+    $set.publishedAt = now;
+  }
+  await shopPagesCol().updateOne({ id }, { $set, $setOnInsert: { createdAt: now } }, { upsert: true });
+  const homeCount = await shopPagesCol().countDocuments({ isHome: true });
+  if (!homeCount) await shopPagesCol().updateOne({ id }, { $set: { isHome: true } });
+  return getShopCanvasDraft(slug);
 }
 
 export async function listShopPages() {

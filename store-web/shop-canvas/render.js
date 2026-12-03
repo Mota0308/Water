@@ -1,0 +1,81 @@
+(function (root) {
+  function boxOf(block, viewport) {
+    return viewport === 'mobile' ? block.mobile : block.desktop;
+  }
+  function paintBlock(block, viewport) {
+    const box = boxOf(block, viewport);
+    const el = document.createElement(block.type === 'button' && block.props.href ? 'a' : 'div');
+    el.dataset.block = block.id;
+    el.style.position = 'absolute';
+    el.style.left = box.x + 'px';
+    el.style.top = box.y + 'px';
+    el.style.width = box.width + 'px';
+    el.style.height = box.height + 'px';
+    el.style.zIndex = String(block.zIndex || 1);
+    el.style.boxSizing = 'border-box';
+    el.style.overflow = 'hidden';
+    el.style.opacity = String(block.style?.opacity ?? 1);
+    el.style.borderRadius = (block.style?.borderRadius || 0) + 'px';
+    el.style.background = block.style?.backgroundColor || 'transparent';
+    el.style.color = block.style?.color || '#142033';
+    el.style.display = block.visible === false ? 'none' : 'block';
+    const p = block.props || {};
+    if (block.type === 'text') {
+      el.textContent = p.text || '';
+      el.style.fontSize = (p.fontSize || 18) + 'px';
+      el.style.fontWeight = p.fontWeight || '500';
+      el.style.textAlign = p.align || 'left';
+      el.style.padding = '8px';
+      el.style.whiteSpace = 'pre-wrap';
+    } else if (block.type === 'image') {
+      if (p.src) {
+        const img = document.createElement('img');
+        img.src = p.src;
+        img.alt = p.alt || '';
+        img.style.cssText = 'width:100%;height:100%;display:block;object-fit:' + (p.fit || 'cover');
+        el.appendChild(img);
+      }
+    } else if (block.type === 'button') {
+      el.textContent = p.label || '按鈕';
+      if (p.href && el.tagName === 'A') el.href = p.href;
+      el.style.display = block.visible === false ? 'none' : 'grid';
+      el.style.placeItems = 'center';
+      el.style.textDecoration = 'none';
+      el.style.fontWeight = '650';
+    } else if (block.type === 'productCard') {
+      el.innerHTML = '';
+      if (p.src) {
+        const img = document.createElement('img');
+        img.src = p.src;
+        img.alt = p.name || '';
+        img.style.cssText = 'width:100%;height:58%;object-fit:cover;display:block';
+        el.appendChild(img);
+      }
+      const name = document.createElement('div');
+      name.textContent = p.name || '';
+      name.style.cssText = 'padding:8px 10px 0;font-weight:700';
+      const price = document.createElement('div');
+      price.textContent = p.price || '';
+      price.style.padding = '4px 10px 10px';
+      el.appendChild(name);
+      el.appendChild(price);
+      if (p.href) {
+        el.style.cursor = 'pointer';
+        el.onclick = () => { location.href = p.href; };
+      }
+    }
+    return el;
+  }
+  function render(host, page, viewport) {
+    const width = viewport === 'mobile' ? 375 : 1200;
+    host.innerHTML = '';
+    host.style.width = width + 'px';
+    host.style.minHeight = '900px';
+    host.style.position = 'relative';
+    host.style.background = page.canvas?.backgroundColor || '#fff';
+    (page.blocks || []).slice().sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0)).forEach((block) => {
+      host.appendChild(paintBlock(block, viewport));
+    });
+  }
+  root.ShopCanvas = { render, boxOf };
+})(window);

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>店面畫布</title>
+  <link rel="stylesheet" href="/shop-canvas/editor.css" />
+</head>
+<body>
+  <header>
+    <strong>店面畫布</strong>
+    <button type="button" data-add="text">文字</button>
+    <button type="button" data-add="image">圖片</button>
+    <button type="button" data-add="button">按鈕</button>
+    <button type="button" data-add="productCard">商品卡片</button>
+    <button type="button" id="undo">復原</button>
+    <button type="button" id="redo">重做</button>
+    <button type="button" id="copy">複製</button>
+    <button type="button" id="del">刪除</button>
+    <button type="button" id="up">上移一層</button>
+    <button type="button" id="down">下移一層</button>
+    <button type="button" id="desk" class="on">桌面</button>
+    <button type="button" id="phone">手機</button>
+    <button type="button" id="save">儲存草稿</button>
+    <button type="button" id="publish">發布</button>
+    <button type="button" id="preview">預覽</button>
+    <a href="/shop.html" target="_blank">看前台</a>
+    <a href="/">返回系統</a>
+    <span id="msg"></span>
+  </header>
+  <main>
+    <aside>
+      <div id="library"></div>
+      <h3>圖層</h3>
+      <div id="layers"></div>
+    </aside>
+    <div id="stage"><div id="canvas"></div></div>
+    <aside id="inspector"></aside>
+  </main>
+  <script src="/shop-canvas/model.js"></script>
+  <script src="/shop-canvas/render.js"></script>
+  <script src="/shop-canvas/editor.js"></script>
+</body>
+</html>
