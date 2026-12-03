@@ -35,6 +35,7 @@ function paint() {
   if (!preview) decorate();
   renderLayers();
   renderInspector();
+  if (preview) fitPreview();
 }
 function decorate() {
   const canvas = document.getElementById('canvas');
@@ -320,10 +321,24 @@ document.getElementById('up').onclick = () => order(1);
 document.getElementById('down').onclick = () => order(-1);
 document.getElementById('desk').onclick = () => { viewport = 'desktop'; paint(); };
 document.getElementById('phone').onclick = () => { viewport = 'mobile'; paint(); };
+function fitPreview() {
+  const canvas = document.getElementById('canvas');
+  const stage = document.getElementById('stage');
+  if (!preview) {
+    canvas.style.transform = '';
+    return;
+  }
+  const design = viewport === 'mobile' ? 375 : 1200;
+  const scale = stage.clientWidth / design;
+  canvas.style.transformOrigin = 'top left';
+  canvas.style.transform = 'scale(' + scale + ')';
+  canvas.style.boxShadow = 'none';
+}
 document.getElementById('preview').onclick = () => {
   preview = !preview;
   document.body.classList.toggle('preview', preview);
   paint();
+  fitPreview();
 };
 async function persist(publish) {
   const msg = document.getElementById('msg');

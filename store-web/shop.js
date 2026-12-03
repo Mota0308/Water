@@ -284,10 +284,18 @@ function renderPublished(page) {
           document.getElementById('mask').classList.add('open');
         };
       }
-      ShopCanvas.render(document.getElementById('board'), canvas, viewport, { mode: 'live' });
-      window.addEventListener('resize', () => {
-        ShopCanvas.render(document.getElementById('board'), canvas, window.innerWidth < 760 ? 'mobile' : 'desktop', { mode: 'live' });
-      });
+      function showBoard() {
+        const board = document.getElementById('board');
+        const mode = window.innerWidth < 760 ? 'mobile' : 'desktop';
+        ShopCanvas.render(board, canvas, mode, { mode: 'live' });
+        const design = mode === 'mobile' ? 375 : 1200;
+        const scale = document.documentElement.clientWidth / design;
+        board.style.transformOrigin = 'top left';
+        board.style.transform = 'scale(' + scale + ')';
+        board.style.margin = '0';
+      }
+      showBoard();
+      window.addEventListener('resize', showBoard);
       return;
     }
   }

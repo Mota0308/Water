@@ -6869,7 +6869,7 @@ function getSidebarItemsForModule(mod){
     return items;
   }
   if(mod==='reviews') return [['reviews','新產品提案']];
-  if(mod==='shopPages') return [['shopPages','設計頁面']];
+  if(mod==='shopPages') return [['shopPages','設計頁面'],['shopMedia','圖片庫']];
   if(mod==='push'){
     const unreadN = myUnreadAnnouncements().length;
     if(isPartTimeAccount()){
@@ -7138,6 +7138,10 @@ function go(v){
   if(v==='revList' || v==='reviews'){ listType='rev'; currentModule='reviews'; currentView='reviews'; }
   if(v==='shopPages'){
     location.href = '/shop-canvas/editor.html';
+    return;
+  }
+  if(v==='shopMedia'){
+    location.href = '/shop-canvas/media.html';
     return;
   }
   if(v==='pushNotify' || v==='pushAll' || v==='pushUnread' || v==='pushRead' || v==='pushEnded' || v==='pushMine' || v==='pushCreate' || v==='pushDetail' || v==='pushStats' || v==='pushLogs'){ currentModule='push'; }
