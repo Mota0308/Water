@@ -6774,6 +6774,7 @@ function getSidebarTree(){
   products.push({ mod:'replenishment', label:'補貨' });
   products.push({ mod:'seconds', label:'次貨處理' });
   products.push({ mod:'reviews', label:'新產品提案' });
+  products.push({ mod:'shopPages', label:'網店頁面' });
   return [
     { id:'features', label:'功能', children: features },
     { id:'pos', label:'POS', children: [
@@ -6868,6 +6869,7 @@ function getSidebarItemsForModule(mod){
     return items;
   }
   if(mod==='reviews') return [['reviews','新產品提案']];
+  if(mod==='shopPages') return [['shopPages','設計頁面']];
   if(mod==='push'){
     const unreadN = myUnreadAnnouncements().length;
     if(isPartTimeAccount()){
@@ -7057,6 +7059,7 @@ function render(){
   }
   const views = {
     home: ()=> currentModule==='replenishment' ? vHomeFiltered('rep') : currentModule==='seconds' ? vHomeFiltered('sec') : currentModule==='reviews' ? vReviewBoard() : vHomeFiltered('dev'),
+    shopPages: ()=> '<div class="card" style="padding:0;overflow:hidden;height:calc(100vh - 120px)"><iframe title="網店頁面" src="/shop-editor.html" style="width:100%;height:100%;border:0"></iframe></div>',
     reviews: vReviewBoard,
     devList:()=>vList('dev'), repList:()=>vList('rep'), secList:()=>vList('sec'), revList:()=>vList('rev'), myTasks:vMyTasks, addProject:vAddProject, sysLogs:vSysLogs, project:vProject,
     dailyToday:()=>vDailyToday(currentUser), roster:vRoster, clockIn:vClockIn, hold:vHold, dailyProgress:()=>vDailyProgress(currentUser),
@@ -7133,6 +7136,7 @@ function go(v){
   if(v==='repList'){ listType='rep'; currentModule='replenishment'; }
   if(v==='secList'){ listType='sec'; currentModule='seconds'; }
   if(v==='revList' || v==='reviews'){ listType='rev'; currentModule='reviews'; currentView='reviews'; }
+  if(v==='shopPages'){ currentModule='shopPages'; currentView='shopPages'; }
   if(v==='pushNotify' || v==='pushAll' || v==='pushUnread' || v==='pushRead' || v==='pushEnded' || v==='pushMine' || v==='pushCreate' || v==='pushDetail' || v==='pushStats' || v==='pushLogs'){ currentModule='push'; }
   if(v==='createStaff'){ currentModule='createStaff'; }
   if(v==='staffDirectory'){ currentModule='staffDirectory'; }
