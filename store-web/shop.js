@@ -1,0 +1,221 @@
+const CART_KEY = 'shop_cart_v1';
+const state = { products: [], category: '全部', q: '', freeShippingFrom: 300 };
+
+function money(n) {
+  return `HK$${Number(n || 0).toFixed(2)}`;
+}
+function cart() {
+  try { return JSON.parse(localStorage.getItem(CART_KEY) || '[]'); } catch { return []; }
+}
+function saveCart(rows) {
+  localStorage.setItem(CART_KEY, JSON.stringify(rows));
+  renderCartButton();
+  renderLines();
+}
+function renderCartButton() {
+  const n = cart().reduce((s, r) => s + r.qty, 0);
+  document.getElementById('cartBtn').textContent = `購物車 (${n})`;
+}
+function filtered() {
+  const q = state.q.trim().toLowerCase();
+  return state.products.filter((p) => {
+    if (state.category !== '全部' && p.category !== state.category) return false;
+    if (!q) return true;
+    return [p.name, p.nameEn, p.sku, p.brand, p.color, p.size].join(' ').toLowerCase().includes(q);
+  });
+}
+function renderCats() {
+  const cats = ['全部', ...new Set(state.products.map((p) => p.category))];
+  document.getElementById('cats').innerHTML = cats.map((c) =>
+    `<button type="button" class="${c === state.category ? 'on' : ''}" data-cat="${c}">${c}</button>`
+  ).join('');
+}
+function renderGrid() {
+  const rows = filtered();
+  const grid = document.getElementById('grid');
+  if (!rows.length) {
+    grid.innerHTML = '<p class="empty">沒有符合的商品。</p>';
+    return;
+  }
+  grid.innerHTML = rows.map((p) => `
+    <article class="card">
+      <div class="ph">${p.imageUrl ? `<img alt="" src="${p.imageUrl}">` : '無圖'}</div>
+      <div class="body">
+        <div class="sku">${p.sku || ''}</div>
+        <div class="name">${p.name}</div>
+        <div class="meta">${[p.brand, p.color, p.size].filter(Boolean).join(' · ')} · 庫存 ${p.stock}</div>
+        <div class="price">${money(p.price)}${p.compareAt ? `<span class="was">${money(p.compareAt)}</span>` : ''}</div>
+        <button class="add" type="button" data-id="${p.id}" ${p.stock < 1 ? 'disabled' : ''}>${p.stock < 1 ? '缺貨' : '加入購物車'}</button>
+      </div>
+    </article>
+  `).join('');
+}
+function renderLines() {
+  const rows = cart();
+  const box = document.getElementById('lines');
+  if (!rows.length) {
+    box.innerHTML = '<p class="empty">購物車是空的。</p>';
+    document.getElementById('sum').textContent = '';
+    return;
+  }
+  box.innerHTML = rows.map((r) => `
+    <div class="row">
+      <div>
+        <div>${r.name}</div>
+        <div class="sku">${r.size} · ${money(r.price)}</div>
+        <div class="qty">
+          <button type="button" data-dec="${r.id}">−</button>
+          <span>${r.qty}</span>
+          <button type="button" data-inc="${r.id}">+</button>
+        </div>
+      </div>
+      <div>${money(r.price * r.qty)}</div>
+    </div>
+  `).join('');
+  const sub = rows.reduce((s, r) => s + r.price * r.qty, 0);
+  const ship = document.getElementById('fulfillment').value === 'delivery' && sub < state.freeShippingFrom ? 40 : 0;
+  document.getElementById('sum').textContent =
+    `小計 ${money(sub)}　運費 ${money(ship)}　合計 ${money(sub + ship)}（滿 ${money(state.freeShippingFrom)} 送貨免運）`;
+}
+document.getElementById('grid').addEventListener('click', (e) => {
+  const id = e.target?.dataset?.id;
+  if (!id) return;
+  const p = state.products.find((x) => x.id === id);
+  if (!p) return;
+  const rows = cart();
+  const hit = rows.find((r) => r.id === id);
+  if (hit) hit.qty = Math.min(p.stock, hit.qty + 1);
+  else rows.push({ id: p.id, name: p.name, size: p.size, price: p.price, qty: 1 });
+  saveCart(rows);
+});
+document.getElementById('cats').addEventListener('click', (e) => {
+  const cat = e.target?.dataset?.cat;
+  if (!cat) return;
+  state.category = cat;
+  renderCats();
+  renderGrid();
+});
+document.getElementById('q').addEventListener('input', (e) => {
+  state.q = e.target.value;
+  if (state.page) renderPublished(state.page);
+  else renderGrid();
+});
+document.getElementById('cartBtn').onclick = () => document.getElementById('mask').classList.add('open');
+document.getElementById('close').onclick = () => document.getElementById('mask').classList.remove('open');
+document.getElementById('mask').addEventListener('click', (e) => {
+  if (e.target.id === 'mask') document.getElementById('mask').classList.remove('open');
+});
+document.getElementById('lines').addEventListener('click', (e) => {
+  const dec = e.target?.dataset?.dec;
+  const inc = e.target?.dataset?.inc;
+  const id = dec || inc;
+  if (!id) return;
+  const rows = cart();
+  const hit = rows.find((r) => r.id === id);
+  const p = state.products.find((x) => x.id === id);
+  if (!hit) return;
+  hit.qty += inc ? 1 : -1;
+  if (p) hit.qty = Math.min(hit.qty, p.stock);
+  saveCart(hit.qty < 1 ? rows.filter((r) => r.id !== id) : rows);
+});
+document.getElementById('fulfillment').onchange = renderLines;
+document.getElementById('place').onclick = async () => {
+  const msg = document.getElementById('msg');
+  msg.textContent = '提交中…';
+  try {
+    const res = await fetch('/api/shop/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: document.getElementById('name').value,
+        phone: document.getElementById('phone').value,
+        fulfillment: document.getElementById('fulfillment').value,
+        address: document.getElementById('address').value,
+        note: document.getElementById('note').value,
+        items: cart().map((r) => ({ productId: r.id, qty: r.qty })),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '下單失敗');
+    saveCart([]);
+    msg.textContent = `訂單已提交：${data.order.id}，合計 ${money(data.order.total)}。付款與出貨稍後由店員跟進。`;
+  } catch (err) {
+    msg.textContent = String(err.message || err);
+  }
+};
+
+function productCard(p) {
+  return `
+    <article class="card">
+      <div class="ph">${p.imageUrl ? `<img alt="" src="${p.imageUrl}">` : '無圖'}</div>
+      <div class="body">
+        <div class="sku">${p.sku || ''}</div>
+        <div class="name">${p.name}</div>
+        <div class="meta">${[p.brand, p.color, p.size].filter(Boolean).join(' · ')} · 庫存 ${p.stock}</div>
+        <div class="price">${money(p.price)}${p.compareAt ? `<span class="was">${money(p.compareAt)}</span>` : ''}</div>
+        <button class="add" type="button" data-id="${p.id}" ${p.stock < 1 ? 'disabled' : ''}>${p.stock < 1 ? '缺貨' : '加入購物車'}</button>
+      </div>
+    </article>`;
+}
+function renderPublished(page) {
+  state.page = page;
+  document.querySelector('header h1').textContent = page.title || '網購';
+  document.getElementById('cats').style.display = 'none';
+  const grid = document.getElementById('grid');
+  grid.style.display = 'block';
+  grid.innerHTML = '<div id="board" style="position:relative;min-height:1100px;background:#fff;border-radius:16px"></div>';
+  const board = document.getElementById('board');
+  const hasProducts = page.frames.some((frame) => frame.kind === 'products');
+  document.getElementById('cartBtn').style.display = hasProducts ? '' : 'none';
+  page.frames.forEach((frame) => {
+    const linked = frame.link && frame.kind !== 'products';
+    const el = document.createElement(linked ? 'a' : 'div');
+    if (linked) {
+      el.href = frame.link;
+      el.style.color = 'inherit';
+      el.style.textDecoration = 'none';
+    }
+    el.style.position = 'absolute';
+    el.style.left = frame.x + '%';
+    el.style.top = frame.y + 'px';
+    el.style.width = frame.w + '%';
+    el.style.height = frame.h + 'px';
+    el.style.overflow = 'auto';
+    el.style.fontWeight = frame.bold ? '700' : '500';
+    el.style.textAlign = frame.align || 'left';
+    el.style.fontSize = (frame.fontSize || 18) + 'px';
+    if (frame.kind === 'image' && frame.imageUrl) {
+      el.innerHTML = `<img alt="" src="${frame.imageUrl}" style="width:100%;height:100%;object-fit:cover">`;
+    } else if (frame.kind === 'products') {
+      el.innerHTML = `<div class="grid">${filtered().map(productCard).join('') || '<p class="empty">沒有符合的商品。</p>'}</div>`;
+    } else {
+      el.textContent = frame.text || '';
+    }
+    board.appendChild(el);
+  });
+}
+(async function init() {
+  const params = new URLSearchParams(location.search);
+  const slug = params.get('page') || 'home';
+  const pageRes = await fetch('/api/shop/pages/' + encodeURIComponent(slug));
+  const catalogRes = await fetch('/api/shop/catalog');
+  const catalog = await catalogRes.json();
+  if (!catalogRes.ok) throw new Error(catalog.error || '讀取商品失敗');
+  state.products = catalog.products || [];
+  state.freeShippingFrom = Number(catalog.freeShippingFrom) || 300;
+  if (pageRes.ok) {
+    const data = await pageRes.json();
+    if (data.page && Array.isArray(data.page.frames) && data.page.frames.length) {
+      renderPublished(data.page);
+      renderCartButton();
+      renderLines();
+      return;
+    }
+  }
+  renderCats();
+  renderGrid();
+  renderCartButton();
+  renderLines();
+})().catch((e) => {
+  document.getElementById('grid').innerHTML = `<p class="empty">${e.message || e}</p>`;
+});

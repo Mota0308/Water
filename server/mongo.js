@@ -1,6 +1,12 @@
 import { MongoClient, GridFSBucket, ObjectId } from 'mongodb';
 import { Readable } from 'stream';
 import crypto from 'crypto';
+import {
+  alipayHkConfigured,
+  buildAlipayHkCheckoutUrl,
+  verifyAlipayHkNotifyId,
+  verifyAlipayHkParams,
+} from './alipayhk.js';
 
 const DB_NAME = process.env.MONGODB_DB || 'store_employee';
 const SESSION_DAYS = 30;
@@ -5162,6 +5168,197 @@ export async function listPosProducts(user) {
   };
 }
 
+function shopDisplayPrice(row) {
+  const sale = firstMoney(row.priceSale, row.priceSpecial, row.priceRetail, row.price);
+  return Math.round((Number(sale) || 0) * 100) / 100;
+}
+
+export async function listShopCatalog() {
+  await connectMongo();
+  await ensurePosReady();
+  const docs = await posProductsCol().find({ active: { $ne: false } }).sort({ category: 1, name: 1, sku: 1 }).toArray();
+  const qtyMap = await buildTransferQtyMap();
+  const transferIds = [...new Set(docs.map((d) => String(d.transferProductId || '')).filter(Boolean))];
+  const transferDocs = transferIds.length
+    ? await transferProductsCol()
+        .find({ $or: [{ _id: { $in: transferIds } }, { id: { $in: transferIds } }] })
+        .toArray()
+    : [];
+  const transferById = new Map();
+  transferDocs.forEach((p) => {
+    transferById.set(String(p._id), p);
+    if (p.id) transferById.set(String(p.id), p);
+  });
+  const products = docs.map((d) => {
+    const tp = transferById.get(String(d.transferProductId || '')) || {};
+    const stock = stockFromMap(qtyMap, d.transferProductId, d.size);
+    const stockTotal = Object.values(stock).reduce((s, n) => s + (Number(n) || 0), 0);
+    const compare = firstMoney(tp.priceOriginal, tp.priceRetail);
+    const price = shopDisplayPrice({ ...tp, price: d.price });
+    const imageUrl = String(tp.imageUrl || '').startsWith('http') ? String(tp.imageUrl) : '';
+    return {
+      id: String(d.id),
+      name: String(d.name || tp.name || ''),
+      nameEn: String(tp.nameEn || ''),
+      sku: String(d.sku || ''),
+      category: String(d.category || tp.category || '其他'),
+      brand: String(tp.brand || ''),
+      color: String(d.color || tp.color || ''),
+      size: String(d.size || ''),
+      price,
+      compareAt: compare > price ? compare : null,
+      stock: stockTotal,
+      imageUrl,
+    };
+  }).filter((p) => p.name && p.price > 0);
+  const categories = [...new Set(products.map((p) => p.category))].sort();
+  return { products, categories, freeShippingFrom: 300 };
+}
+
+export async function createShopOrder(payload = {}) {
+  await connectMongo();
+  const name = String(payload.name || '').trim();
+  const phone = String(payload.phone || '').trim();
+  const fulfillment = payload.fulfillment === 'delivery' ? 'delivery' : 'pickup';
+  const address = String(payload.address || '').trim();
+  const note = String(payload.note || '').trim().slice(0, 500);
+  if (name.length < 2) throw new Error('請填寫姓名');
+  if (!/^[0-9+\-\s]{8,20}$/.test(phone)) throw new Error('請填寫有效電話');
+  if (fulfillment === 'delivery' && address.length < 6) throw new Error('送貨請填寫地址');
+  const linesIn = Array.isArray(payload.items) ? payload.items : [];
+  if (!linesIn.length) throw new Error('購物車是空的');
+  const catalog = await listShopCatalog();
+  const byId = new Map(catalog.products.map((p) => [p.id, p]));
+  const lines = [];
+  for (const raw of linesIn) {
+    const product = byId.get(String(raw.productId || ''));
+    const qty = Number(raw.qty);
+    if (!product || !Number.isInteger(qty) || qty < 1 || qty > 99) throw new Error('商品數量無效');
+    if (product.stock < qty) throw new Error(`${product.name}（${product.size}）庫存不足`);
+    lines.push({
+      productId: product.id,
+      name: product.name,
+      sku: product.sku,
+      size: product.size,
+      color: product.color,
+      qty,
+      unitPrice: product.price,
+      lineTotal: Math.round(product.price * qty * 100) / 100,
+    });
+  }
+  const subtotal = Math.round(lines.reduce((s, l) => s + l.lineTotal, 0) * 100) / 100;
+  const shipping = fulfillment === 'delivery' && subtotal < catalog.freeShippingFrom ? 40 : 0;
+  const total = Math.round((subtotal + shipping) * 100) / 100;
+  const id = `web_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+  const doc = {
+    _id: id,
+    id,
+    status: 'pending',
+    name,
+    phone,
+    fulfillment,
+    address: fulfillment === 'delivery' ? address : '',
+    note,
+    lines,
+    subtotal,
+    shipping,
+    total,
+    createdAt: new Date(),
+  };
+  await db.collection('shop_orders').insertOne(doc);
+  return {
+    id,
+    status: doc.status,
+    subtotal,
+    shipping,
+    total,
+    fulfillment,
+  };
+}
+
+function shopPagesCol() {
+  return db.collection('shop_pages');
+}
+
+function clampNum(value, min, max, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function sanitizeShopFrame(raw, index) {
+  const kind = ['empty', 'text', 'image', 'products'].includes(raw?.kind) ? raw.kind : 'empty';
+  let link = String(raw?.link || '').trim().slice(0, 500);
+  if (link && !/^https?:\/\//i.test(link) && !link.startsWith('/')) link = '';
+  let imageUrl = String(raw?.imageUrl || '').trim().slice(0, 800);
+  if (imageUrl && !/^https?:\/\//i.test(imageUrl)) imageUrl = '';
+  const align = ['left', 'center', 'right'].includes(raw?.align) ? raw.align : 'left';
+  return {
+    id: String(raw?.id || `f${index + 1}`).slice(0, 40),
+    x: clampNum(raw?.x, 0, 92, 8),
+    y: clampNum(raw?.y, 0, 4000, 24),
+    w: clampNum(raw?.w, 8, 100, 30),
+    h: clampNum(raw?.h, 48, 1400, 180),
+    kind,
+    link,
+    text: String(raw?.text || '').slice(0, 4000),
+    bold: !!raw?.bold,
+    align,
+    fontSize: clampNum(raw?.fontSize, 12, 64, 18),
+    imageUrl,
+  };
+}
+
+function publicShopPage(doc) {
+  if (!doc) return null;
+  return {
+    id: String(doc.id),
+    slug: String(doc.slug || ''),
+    title: String(doc.title || '未命名頁面'),
+    isHome: !!doc.isHome,
+    frames: Array.isArray(doc.frames) ? doc.frames : [],
+    updatedAt: doc.updatedAt || null,
+  };
+}
+
+export async function listShopPages() {
+  await connectMongo();
+  const docs = await shopPagesCol().find({}).sort({ isHome: -1, title: 1 }).toArray();
+  return docs.map(publicShopPage);
+}
+
+export async function getShopPageBySlug(slug) {
+  await connectMongo();
+  const key = String(slug || '').trim().toLowerCase();
+  const doc = key
+    ? await shopPagesCol().findOne({ slug: key })
+    : await shopPagesCol().findOne({ isHome: true });
+  return publicShopPage(doc);
+}
+
+export async function saveShopPage(payload = {}) {
+  await connectMongo();
+  const title = String(payload.title || '').trim().slice(0, 80) || '未命名頁面';
+  let slug = String(payload.slug || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40);
+  const id = String(payload.id || `page_${Date.now().toString(36)}`);
+  if (!slug) slug = id.replace(/[^a-z0-9-]/g, '').slice(0, 40) || `p${Date.now().toString(36)}`;
+  const frames = (Array.isArray(payload.frames) ? payload.frames : []).slice(0, 40).map(sanitizeShopFrame);
+  const wantHome = !!payload.isHome;
+  if (wantHome) await shopPagesCol().updateMany({ id: { $ne: id } }, { $set: { isHome: false } });
+  const now = new Date();
+  await shopPagesCol().updateOne(
+    { id },
+    {
+      $set: { id, slug, title, isHome: wantHome, frames, updatedAt: now },
+      $setOnInsert: { createdAt: now },
+    },
+    { upsert: true }
+  );
+  const homeCount = await shopPagesCol().countDocuments({ isHome: true });
+  if (!homeCount) await shopPagesCol().updateOne({ id }, { $set: { isHome: true } });
+  return publicShopPage(await shopPagesCol().findOne({ id }));
+}
+
 /** 可加入 POS 的調動貨品×尺碼（尚未掛靠） */
 export async function listPosCatalogOptions(user) {
   await connectMongo();
@@ -5322,7 +5519,337 @@ async function deductTransferStock(transferProductId, size, store, qty) {
   return { before, after: Number(doc.quantity) || 0 };
 }
 
-export async function checkoutPos(user, payload = {}) {
+function posPaymentsCol() {
+  return db.collection('pos_payments');
+}
+
+const POS_PAYMENT_NAMES = {
+  cash: '現金',
+  credit_card: '信用卡',
+  octopus: '八達通',
+  fps: 'FPS',
+  online: '線上付款（Stripe）',
+  alipayhk: 'AlipayHK',
+};
+
+async function quotePosCheckout(user, payload = {}) {
+  await connectMongo();
+  await ensurePosReady();
+  const me = publicUser(user);
+  if (!me) throw new Error('未登入');
+  const store = String(payload.store || '');
+  const allowed = posUserStores(me);
+  if (!POS_STORES.includes(store)) throw new Error('店舖無效');
+  if (allowed.length && !allowed.includes(store) && !posIsSystemAdmin(me)) {
+    throw new Error('不可在非所屬單位收銀');
+  }
+  const itemsIn = Array.isArray(payload.items) ? payload.items : [];
+  if (!itemsIn.length) throw new Error('購物車是空的');
+  const lines = [];
+  for (const raw of itemsIn) {
+    const sellableId = String(raw.productId || '');
+    const qty = Number(raw.qty);
+    if (!sellableId || !Number.isInteger(qty) || qty <= 0) throw new Error('商品數量無效');
+    const sellable = await posProductsCol().findOne({ id: sellableId, active: { $ne: false } });
+    if (!sellable || !sellable.transferProductId) throw new Error(`找不到可售商品：${sellableId}`);
+    lines.push({ sellable, qty });
+  }
+  await ensureMembersReady();
+  const ptsSettings = await getPosPointsSettingsInternal();
+  const now = new Date();
+  const memberKey = String(payload.memberId || payload.memberPhone || '').trim();
+  let memberDoc = null;
+  if (memberKey) {
+    memberDoc = await findMemberDoc(memberKey);
+    if (!memberDoc) throw new Error('找不到會員');
+    if (memberDoc.active === false) throw new Error('會員已停用');
+  }
+  const holidayDates = await holidayDatesNow();
+  const pricing = memberPricingFor(memberDoc?.level, {
+    holidayDates,
+    at: now,
+    birthDay: memberDoc?.birthDay,
+    birthMonth: memberDoc?.birthMonth,
+  });
+  const discountOverride = normalizeCheckoutDiscount(payload.discountRate);
+  const linePricing = discountOverride
+    ? { level: memberDoc ? pricing.level : '', rate: discountOverride.rate, fold: discountOverride.fold, manualRate: true }
+    : (memberDoc ? pricing : null);
+  const tpIds = [...new Set(lines.map((d) => String(d.sellable.transferProductId || '')).filter(Boolean))];
+  const transferDocs = tpIds.length
+    ? await transferProductsCol().find({ $or: [{ _id: { $in: tpIds } }, { id: { $in: tpIds } }] }).toArray()
+    : [];
+  const tpMap = new Map();
+  transferDocs.forEach((p) => {
+    tpMap.set(String(p._id), p);
+    if (p.id) tpMap.set(String(p.id), p);
+  });
+  let listSubtotal = 0;
+  let memberSubtotal = 0;
+  for (const d of lines) {
+    const tp = tpMap.get(String(d.sellable.transferProductId || '')) || {};
+    const listUnit = transferListPrice(tp) || Number(d.sellable.price) || 0;
+    const unitPrice = resolveMemberUnitPrice(
+      Object.keys(tp).length ? tp : { price: d.sellable.price },
+      linePricing,
+    ) || listUnit;
+    listSubtotal += Math.round(listUnit * d.qty * 100) / 100;
+    memberSubtotal += Math.round(unitPrice * d.qty * 100) / 100;
+  }
+  const subtotal = Math.round(listSubtotal * 100) / 100;
+  const roundedSubtotal = Math.round(subtotal);
+  const usePricedTotal = !!(memberDoc || discountOverride);
+  const memberDue = usePricedTotal ? Math.round(memberSubtotal) : roundedSubtotal;
+  const afterMember = usePricedTotal ? memberDue : subtotal;
+  const accountBalance = Number(payload.accountBalance || 0);
+  if (!Number.isFinite(accountBalance)) throw new Error('賬戶餘額無效');
+  let pointsDiscount = 0;
+  const wantRedeem = Number(payload.pointsToRedeem || 0);
+  if (wantRedeem) {
+    if (!ptsSettings.redeemEnabled) throw new Error('積分兌換已關閉');
+    if (!memberDoc) throw new Error('請先選擇會員才能折抵積分');
+    if (!Number.isInteger(wantRedeem) || wantRedeem <= 0) throw new Error('折抵積分無效');
+    const n = ptsSettings.pointsPerDollar;
+    if (wantRedeem % n !== 0) throw new Error(`折抵積分須為 ${n} 的倍數（每 ${n} 分＝$1）`);
+    pointsDiscount = wantRedeem / n;
+    const bal = Math.max(0, Number(memberDoc.points) || 0);
+    if (wantRedeem > bal) throw new Error(`積分不足（餘額 ${bal}）`);
+    const maxDiscount = Math.max(0, afterMember + accountBalance);
+    if (pointsDiscount > maxDiscount + 1e-9) throw new Error('折抵金額不可超過應付總額');
+  }
+  const rawOrderTotal = afterMember + accountBalance - pointsDiscount;
+  if (rawOrderTotal < -0.005) throw new Error('訂單總計不可為負');
+  const orderTotal = Math.max(0, Math.round(rawOrderTotal));
+  return { orderTotal, store, me };
+}
+
+function publicPosPayment(doc) {
+  if (!doc) return null;
+  return {
+    id: String(doc.id || doc._id || ''),
+    provider: String(doc.provider || ''),
+    status: String(doc.status || ''),
+    amount: Number(doc.amount) || 0,
+    currency: String(doc.currency || 'hkd'),
+    checkoutUrl: doc.checkoutUrl || '',
+    transactionId: doc.transactionId || '',
+    orderNo: doc.orderNo || '',
+    error: doc.error || '',
+  };
+}
+
+function buildCheckoutPayload(quoted, payload, paymentMethod, paymentId) {
+  return {
+    store: quoted.store,
+    paymentMethod,
+    remark: String(payload.remark || ''),
+    memberId: String(payload.memberId || ''),
+    memberName: String(payload.memberName || ''),
+    memberPhone: String(payload.memberPhone || ''),
+    items: (Array.isArray(payload.items) ? payload.items : []).map((row) => ({
+      productId: String(row.productId || ''),
+      qty: Number(row.qty),
+    })),
+    pointsToRedeem: Number(payload.pointsToRedeem || 0) || undefined,
+    discountRate: payload.discountRate,
+    draftId: payload.draftId || '',
+    onlinePaymentId: paymentId,
+  };
+}
+
+export async function startPosOnlineCheckout(user, payload = {}, urls = {}) {
+  await connectMongo();
+  const secret = String(process.env.STRIPE_SECRET_KEY || '').trim();
+  if (!secret) throw new Error('尚未設定線上付款（STRIPE_SECRET_KEY）');
+  const quoted = await quotePosCheckout(user, payload);
+  if (quoted.orderTotal <= 0) throw new Error('應付為 0，請改用其他付款方式');
+  const id = `pay_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+  const checkoutPayload = buildCheckoutPayload(quoted, payload, 'online', id);
+  const cents = Math.round(quoted.orderTotal * 100);
+  const success = String(urls.successUrl || '').trim();
+  const cancel = String(urls.cancelUrl || '').trim();
+  if (!success || !cancel) throw new Error('缺少付款返回網址');
+  const form = new URLSearchParams();
+  form.set('mode', 'payment');
+  form.set('success_url', success);
+  form.set('cancel_url', cancel);
+  form.set('client_reference_id', id);
+  form.set('metadata[paymentId]', id);
+  form.set('line_items[0][quantity]', '1');
+  form.set('line_items[0][price_data][currency]', 'hkd');
+  form.set('line_items[0][price_data][unit_amount]', String(cents));
+  form.set('line_items[0][price_data][product_data][name]', `店舖結賬 ${quoted.store}`);
+  const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${secret}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: form,
+  });
+  const stripeJson = await stripeRes.json().catch(() => ({}));
+  if (!stripeRes.ok || !stripeJson.url) {
+    throw new Error(stripeJson?.error?.message || '未能建立付款連結');
+  }
+  const doc = {
+    _id: id,
+    id,
+    provider: 'stripe',
+    status: 'pending',
+    amount: quoted.orderTotal,
+    currency: 'hkd',
+    payload: checkoutPayload,
+    checkoutUrl: String(stripeJson.url),
+    stripeSessionId: String(stripeJson.id || ''),
+    actorId: String(quoted.me.id),
+    createdAt: new Date(),
+  };
+  await posPaymentsCol().insertOne(doc);
+  return publicPosPayment(doc);
+}
+
+export async function startPosAlipayHkCheckout(user, payload = {}, urls = {}) {
+  await connectMongo();
+  if (!alipayHkConfigured()) {
+    throw new Error('尚未設定 AlipayHK（ALIPAYHK_PARTNER_ID／PRIVATE_KEY／PUBLIC_KEY）');
+  }
+  const quoted = await quotePosCheckout(user, payload);
+  if (quoted.orderTotal <= 0) throw new Error('應付為 0，請改用其他付款方式');
+  const id = `pay_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+  const checkoutPayload = buildCheckoutPayload(quoted, payload, 'alipayhk', id);
+  const notifyUrl = String(urls.notifyUrl || '').trim();
+  if (!notifyUrl) throw new Error('缺少 AlipayHK 回調網址');
+  const checkoutUrl = buildAlipayHkCheckoutUrl({
+    outTradeNo: id,
+    amount: quoted.orderTotal,
+    subject: `店舖結賬 ${quoted.store}`,
+    notifyUrl,
+    referUrl: String(urls.referUrl || process.env.ALIPAYHK_REFER_URL || notifyUrl).trim(),
+  });
+  const doc = {
+    _id: id,
+    id,
+    provider: 'alipayhk',
+    status: 'pending',
+    amount: quoted.orderTotal,
+    currency: 'hkd',
+    payload: checkoutPayload,
+    checkoutUrl,
+    actorId: String(quoted.me.id),
+    createdAt: new Date(),
+  };
+  await posPaymentsCol().insertOne(doc);
+  return publicPosPayment(doc);
+}
+
+export async function getPosOnlinePayment(user, id) {
+  await connectMongo();
+  const me = publicUser(user);
+  if (!me) throw new Error('未登入');
+  const doc = await posPaymentsCol().findOne({ id: String(id || '') });
+  if (!doc) throw new Error('找不到這筆付款');
+  if (String(doc.actorId) !== String(me.id) && !posCanManageCatalog(me)) {
+    throw new Error('沒有權限查看這筆付款');
+  }
+  return publicPosPayment(doc);
+}
+
+async function fulfillPosPaymentRecord(paymentId, meta = {}) {
+  await connectMongo();
+  const id = String(paymentId || '');
+  if (!id) throw new Error('缺少付款單號');
+  const doc = await posPaymentsCol().findOne({ id });
+  if (!doc) throw new Error('找不到這筆付款');
+  if (doc.status === 'paid' && doc.transactionId) {
+    return publicPosPayment(doc);
+  }
+  if (meta.currency && String(meta.currency).toLowerCase() !== 'hkd') throw new Error('貨幣不符');
+  if (meta.amountCents != null) {
+    const paidCents = Number(meta.amountCents);
+    if (!Number.isFinite(paidCents) || paidCents !== Math.round(Number(doc.amount) * 100)) {
+      throw new Error('付款金額不符');
+    }
+  }
+  if (meta.amount != null) {
+    const paid = Math.round(Number(meta.amount) * 100) / 100;
+    if (!Number.isFinite(paid) || paid !== Math.round(Number(doc.amount) * 100) / 100) {
+      throw new Error('付款金額不符');
+    }
+  }
+  const claimed = await posPaymentsCol().findOneAndUpdate(
+    { id, status: 'pending' },
+    {
+      $set: {
+        status: 'fulfilling',
+        providerTradeNo: meta.providerTradeNo || doc.providerTradeNo || '',
+        stripeSessionId: meta.stripeSessionId || doc.stripeSessionId || '',
+      },
+    },
+    { returnDocument: 'after' }
+  );
+  const current = claimed?.value || claimed;
+  if (!current) {
+    const again = await posPaymentsCol().findOne({ id });
+    return publicPosPayment(again);
+  }
+  const actor = await getUserById(current.actorId);
+  if (!actor) throw new Error('找不到收銀員工');
+  try {
+    const transaction = await checkoutPos(actor, current.payload || {}, { trustedOnline: true });
+    await posPaymentsCol().updateOne(
+      { id },
+      {
+        $set: {
+          status: 'paid',
+          transactionId: transaction.id,
+          orderNo: transaction.orderNo || '',
+          paidAt: new Date(),
+          error: '',
+        },
+      }
+    );
+  } catch (e) {
+    await posPaymentsCol().updateOne(
+      { id },
+      { $set: { status: 'paid_unfulfilled', error: String(e.message || e), paidAt: new Date() } }
+    );
+    throw e;
+  }
+  return publicPosPayment(await posPaymentsCol().findOne({ id }));
+}
+
+export async function fulfillPosOnlinePayment(session) {
+  const paymentId = String(session?.metadata?.paymentId || session?.client_reference_id || '');
+  return fulfillPosPaymentRecord(paymentId, {
+    amountCents: Number(session.amount_total),
+    currency: session.currency,
+    stripeSessionId: String(session.id || ''),
+    providerTradeNo: String(session.payment_intent || ''),
+  });
+}
+
+export async function handleAlipayHkNotify(params = {}) {
+  await connectMongo();
+  if (!verifyAlipayHkParams(params)) throw new Error('AlipayHK 簽名不符');
+  const notifyId = String(params.notify_id || '');
+  if (notifyId) {
+    const ok = await verifyAlipayHkNotifyId(notifyId);
+    if (!ok) throw new Error('AlipayHK 通知來源未能驗證');
+  }
+  const status = String(params.trade_status || '');
+  if (status !== 'TRADE_FINISHED' && status !== 'TRADE_SUCCESS') {
+    return { ok: true, ignored: true, status };
+  }
+  const paymentId = String(params.out_trade_no || '');
+  await fulfillPosPaymentRecord(paymentId, {
+    amount: Number(params.total_fee),
+    currency: params.currency || 'HKD',
+    providerTradeNo: String(params.trade_no || ''),
+  });
+  return { ok: true };
+}
+
+export async function checkoutPos(user, payload = {}, options = {}) {
   await connectMongo();
   await ensurePosReady();
   const me = publicUser(user);
@@ -5336,8 +5863,11 @@ export async function checkoutPos(user, payload = {}) {
   const itemsIn = Array.isArray(payload.items) ? payload.items : [];
   if (!itemsIn.length) throw new Error('購物車是空的');
   const paymentMethod = String(payload.paymentMethod || 'cash');
-  const paymentNames = { cash: '現金', credit_card: '信用卡', octopus: '八達通', fps: 'FPS' };
+  const paymentNames = POS_PAYMENT_NAMES;
   if (!paymentNames[paymentMethod]) throw new Error('支付方式無效');
+  if ((paymentMethod === 'online' || paymentMethod === 'alipayhk') && !options.trustedOnline) {
+    throw new Error('線上付款須由支付回調完成，不能直接結賬');
+  }
   const accountBalance = Number(payload.accountBalance || 0);
   if (!isFinite(accountBalance)) throw new Error('賬戶餘額無效');
 

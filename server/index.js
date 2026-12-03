@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import express from 'express';
 import { renderHoldPdf } from './holdPdf.js';
 import cors from 'cors';
@@ -72,10 +73,20 @@ import {
   removeTransferProductOption,
   saveTransferProductOptions,
   listPosProducts,
+  listShopCatalog,
+  createShopOrder,
+  listShopPages,
+  getShopPageBySlug,
+  saveShopPage,
   listPosTransactions,
   getPosTransaction,
   adjustPosProduct,
   checkoutPos,
+  startPosOnlineCheckout,
+  startPosAlipayHkCheckout,
+  getPosOnlinePayment,
+  fulfillPosOnlinePayment,
+  handleAlipayHkNotify,
   returnPosTransaction,
   exchangePosTransaction,
   resetPosDemo,
@@ -271,6 +282,57 @@ app.use(
     credentials: true,
   })
 );
+app.post('/api/payments/alipayhk/notify', express.urlencoded({ extended: false }), async (req, res) => {
+  try {
+    await handleAlipayHkNotify(req.body || {});
+    res.status(200).send('SUCCESS');
+  } catch (e) {
+    console.error(e);
+    res.status(400).send('FAIL');
+  }
+});
+
+app.post('/api/payments/stripe/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
+  try {
+    const secret = String(process.env.STRIPE_WEBHOOK_SECRET || '').trim();
+    if (!secret) {
+      res.status(503).json({ error: '尚未設定 STRIPE_WEBHOOK_SECRET' });
+      return;
+    }
+    const header = String(req.headers['stripe-signature'] || '');
+    const raw = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : String(req.body || '');
+    const parts = {};
+    header.split(',').forEach((piece) => {
+      const i = piece.indexOf('=');
+      if (i > 0) parts[piece.slice(0, i)] = piece.slice(i + 1);
+    });
+    const timestamp = parts.t;
+    const signature = parts.v1;
+    if (!timestamp || !signature) {
+      res.status(400).json({ error: '簽名無效' });
+      return;
+    }
+    if (Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) {
+      res.status(400).json({ error: '簽名已過期' });
+      return;
+    }
+    const expected = crypto.createHmac('sha256', secret).update(`${timestamp}.${raw}`).digest('hex');
+    const a = Buffer.from(expected);
+    const b = Buffer.from(signature);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      res.status(400).json({ error: '簽名不符' });
+      return;
+    }
+    const event = JSON.parse(raw);
+    if (event.type === 'checkout.session.completed' && event.data?.object?.payment_status === 'paid') {
+      await fulfillPosOnlinePayment(event.data.object);
+    }
+    res.json({ received: true });
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
 app.use(express.json({ limit: '8mb' }));
 
 function parseCookies(req) {
@@ -967,6 +1029,49 @@ app.post('/api/pos/transactions/:id/exchange', requireAuth, async (req, res) => 
   }
 });
 
+function publicSiteBase(req) {
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  return String(process.env.PUBLIC_BASE_URL || `${proto}://${host}`).replace(/\/$/, '');
+}
+
+app.post('/api/pos/payments/online', requireAuth, async (req, res) => {
+  try {
+    const base = publicSiteBase(req);
+    const payment = await startPosOnlineCheckout(req.user, req.body || {}, {
+      successUrl: `${base}/pos-ui/index.html#/pos?pay=return`,
+      cancelUrl: `${base}/pos-ui/index.html#/pos?pay=cancel`,
+    });
+    res.json({ payment });
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
+app.post('/api/pos/payments/alipayhk', requireAuth, async (req, res) => {
+  try {
+    const base = publicSiteBase(req);
+    const payment = await startPosAlipayHkCheckout(req.user, req.body || {}, {
+      notifyUrl: `${base}/api/payments/alipayhk/notify`,
+      referUrl: String(process.env.ALIPAYHK_REFER_URL || base).trim(),
+    });
+    res.json({ payment });
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
+app.get('/api/pos/payments/online/:id', requireAuth, async (req, res) => {
+  try {
+    res.json({ payment: await getPosOnlinePayment(req.user, req.params.id) });
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
 app.post('/api/pos/checkout', requireAuth, async (req, res) => {
   try {
     const transaction = await checkoutPos(req.user, req.body || {});
@@ -1499,6 +1604,54 @@ app.delete('/api/files/:id', requireAuth, async (req, res) => {
   }
 });
 
+app.get('/api/shop/pages', async (_req, res) => {
+  try {
+    res.json({ pages: await listShopPages() });
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
+app.get('/api/shop/pages/:slug', async (req, res) => {
+  try {
+    const page = await getShopPageBySlug(req.params.slug === 'home' ? '' : req.params.slug);
+    if (!page) return res.status(404).json({ error: '找不到頁面' });
+    res.json({ page });
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
+app.post('/api/shop/pages', requireAuth, async (req, res) => {
+  try {
+    res.json({ page: await saveShopPage(req.body || {}) });
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
+app.get('/api/shop/catalog', async (_req, res) => {
+  try {
+    res.json(await listShopCatalog());
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
+app.post('/api/shop/orders', async (req, res) => {
+  try {
+    const order = await createShopOrder(req.body || {});
+    res.json({ order });
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
 app.use(
   express.static(webRoot, {
     setHeaders(res, filePath) {
@@ -1509,6 +1662,10 @@ app.use(
         p.endsWith('app.js') ||
         p.endsWith('/pos.js') ||
         p.endsWith('pos.js') ||
+        p.endsWith('/shop.js') ||
+        p.endsWith('shop.html') ||
+        p.endsWith('/shop-editor.js') ||
+        p.endsWith('shop-editor.html') ||
         p.includes('/pos-ui/')
       ) {
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');

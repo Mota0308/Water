@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>網店頁面</title>
+  <style>
+    body { margin:0; font-family:"Segoe UI","PingFang HK","Microsoft JhengHei",sans-serif; color:#142033; background:#f4f7fb; }
+    header { display:flex; gap:8px; align-items:center; padding:12px 16px; background:#fff; border-bottom:1px solid #e4eaf2; flex-wrap:wrap; }
+    header h1 { font-size:16px; margin:0 8px 0 0; }
+    input, select, button, textarea { font:inherit; }
+    button, select, input[type="text"], input[type="number"] { border:1px solid #d5deea; border-radius:8px; padding:8px 10px; background:#fff; }
+    button { cursor:pointer; }
+    button.primary { background:#0f6e56; color:#fff; border-color:#0f6e56; }
+    main { display:grid; grid-template-columns:280px 1fr; min-height:calc(100vh - 58px); }
+    aside { background:#fff; border-right:1px solid #e4eaf2; padding:14px; }
+    label { display:block; font-size:12px; color:#5c6b80; margin:10px 0 4px; }
+    textarea { width:100%; min-height:90px; border:1px solid #d5deea; border-radius:8px; padding:8px; }
+    .canvas-wrap { padding:16px; overflow:auto; }
+    #canvas { position:relative; width:100%; min-height:1100px; background:#fff; border:1px dashed #c5d0de; border-radius:12px; }
+    .frame { position:absolute; border:2px solid #0f6e56; background:rgba(15,110,86,.06); overflow:hidden; cursor:move; }
+    .frame.on { outline:2px solid #142033; }
+    .frame .handle { position:absolute; right:0; bottom:0; width:16px; height:16px; background:#142033; cursor:nwse-resize; }
+    .preview { font-size:13px; padding:8px; pointer-events:none; white-space:pre-wrap; }
+    #msg { font-size:13px; color:#0f6e56; }
+    @media (max-width:800px) { main { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>網店頁面</h1>
+    <select id="pages"></select>
+    <button id="addPage" type="button">新頁面</button>
+    <button id="addFrame" type="button">加框架</button>
+    <button id="save" class="primary" type="button">儲存</button>
+    <a href="/shop.html" target="_blank">看前台</a>
+    <span id="msg"></span>
+  </header>
+  <main>
+    <aside>
+      <label>頁面標題</label>
+      <input id="title" type="text" />
+      <label>網址代稱</label>
+      <input id="slug" type="text" />
+      <label><input id="isHome" type="checkbox" /> 設為網店首頁</label>
+      <div id="inspector"><p>點選畫布上的框架以編輯內容。</p></div>
+    </aside>
+    <div class="canvas-wrap"><div id="canvas"></div></div>
+  </main>
+  <script src="/shop-editor.js"></script>
+</body>
+</html>

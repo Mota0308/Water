@@ -214,6 +214,7 @@ export function PosPage() {
   const pendingDiscountRef = useRef<string | null>(null)
   const discountMemberKeyRef = useRef<string | null>(null)
   const [paymentMethod, setPaymentMethod] = useState('cash')
+  const [onlinePay, setOnlinePay] = useState<{ id: string; checkoutUrl: string; amount: number } | null>(null)
   const [remark, setRemark] = useState('')
   const [skuPickGroup, setSkuPickGroup] = useState<PosProductGroup | null>(null)
   const [showPayDialog, setShowPayDialog] = useState(false)
@@ -712,6 +713,38 @@ export function PosPage() {
     }
   }
 
+  const checkoutBody = () => {
+    const body: Record<string, unknown> = {
+      store,
+      paymentMethod,
+      remark,
+      memberId: member?.id || '',
+      memberName: member?.name || '',
+      memberPhone: member?.phone || '',
+      items: cart.map((l) => ({ productId: l.productId, qty: l.qty })),
+    }
+    if (pointsToRedeem > 0) body.pointsToRedeem = pointsToRedeem
+    if (discountParsed.ok && salePricing?.manualRate) body.discountRate = discountParsed.rate
+    if (activeDraftId) body.draftId = activeDraftId
+    return body
+  }
+
+  const finishPaid = async (tx: { id?: string; orderNo?: string } | null | undefined, label: string) => {
+    toast.success(`${label}${tx?.orderNo ? `：${tx.orderNo}` : ''}`)
+    setActiveDraftId('')
+    setCart([])
+    setMember(null)
+    setPointsToRedeem(0)
+    setDiscountInput('')
+    discountMemberKeyRef.current = ''
+    setRemark('')
+    setShowPayDialog(false)
+    setOnlinePay(null)
+    await load()
+    await loadDrafts(store)
+    if (tx?.id) navigate(`/receipt/${encodeURIComponent(tx.id)}`)
+  }
+
   const checkout = async () => {
     if (checkingOut) return
     if (!discountParsed.ok) {
@@ -724,35 +757,41 @@ export function PosPage() {
     }
     setCheckingOut(true)
     try {
-      const body: Record<string, unknown> = {
-        store,
-        paymentMethod,
-        remark,
-        memberId: member?.id || '',
-        memberName: member?.name || '',
-        memberPhone: member?.phone || '',
-        items: cart.map((l) => ({ productId: l.productId, qty: l.qty })),
+      if (paymentMethod === 'online' || paymentMethod === 'alipayhk') {
+        const startPath = paymentMethod === 'alipayhk' ? '/api/pos/payments/alipayhk' : '/api/pos/payments/online'
+        const started = await apiJson<{ payment: { id: string; checkoutUrl: string; amount: number } }>(
+          startPath,
+          { method: 'POST', body: JSON.stringify(checkoutBody()) },
+        )
+        const payment = started.payment
+        setOnlinePay(payment)
+        if (payment.checkoutUrl) window.open(payment.checkoutUrl, '_blank', 'noopener,noreferrer')
+        const startedAt = Date.now()
+        const successLabel = paymentMethod === 'alipayhk' ? 'AlipayHK 付款成功' : '線上付款成功'
+        while (Date.now() - startedAt < 180000) {
+          await new Promise((r) => setTimeout(r, 2500))
+          const polled = await apiJson<{ payment: { status: string; transactionId?: string; orderNo?: string; error?: string } }>(
+            `/api/pos/payments/online/${encodeURIComponent(payment.id)}`,
+          )
+          const status = polled.payment?.status
+          if (status === 'paid' && polled.payment.transactionId) {
+            await finishPaid({ id: polled.payment.transactionId, orderNo: polled.payment.orderNo }, successLabel)
+            return
+          }
+          if (status === 'paid_unfulfilled') {
+            throw new Error(polled.payment.error || '已收款，但結賬入庫失敗，請聯絡主管')
+          }
+        }
+        toast.message(paymentMethod === 'alipayhk'
+          ? 'AlipayHK 付款頁已打開。客人掃碼付完後會自動完成結賬。'
+          : '付款頁已打開。若已付款，請稍後在交易紀錄查看。')
+        return
       }
-      if (pointsToRedeem > 0) body.pointsToRedeem = pointsToRedeem
-      if (discountParsed.ok && salePricing?.manualRate) body.discountRate = discountParsed.rate
-      if (activeDraftId) body.draftId = activeDraftId
       const res = await apiJson<{ transaction: { id: string; orderNo?: string } }>(
         '/api/pos/checkout',
-        { method: 'POST', body: JSON.stringify(body) },
+        { method: 'POST', body: JSON.stringify(checkoutBody()) },
       )
-      const tx = res.transaction
-      toast.success(`結帳成功${tx?.orderNo ? `：${tx.orderNo}` : ''}`)
-      setActiveDraftId('')
-      setCart([])
-      setMember(null)
-      setPointsToRedeem(0)
-      setDiscountInput('')
-      discountMemberKeyRef.current = ''
-      setRemark('')
-      setShowPayDialog(false)
-      await load()
-      await loadDrafts(store)
-      if (tx?.id) navigate(`/receipt/${encodeURIComponent(tx.id)}`)
+      await finishPaid(res.transaction, '結帳成功')
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))
       await load()
@@ -1464,6 +1503,21 @@ export function PosPage() {
                 <span className="text-lg font-bold tabular-nums">{formatHKDWhole(grandTotal)}</span>
               </div>
             </div>
+            {(paymentMethod === 'online' || paymentMethod === 'alipayhk') && (
+              <p className="mb-3 text-xs leading-5 text-slate-500">
+                {paymentMethod === 'alipayhk'
+                  ? '會打開 AlipayHK 付款碼頁。客人用 AlipayHK 掃碼付完後，這裡會自動完成結賬並開出收據。金額由伺服器計算。'
+                  : '會打開安全付款頁。客人付完後，這裡會自動顯示成功並開出收據。金額由伺服器計算。'}
+                {onlinePay?.checkoutUrl ? (
+                  <>
+                    {' '}
+                    <a className="text-sky-700 underline" href={onlinePay.checkoutUrl} target="_blank" rel="noreferrer">
+                      再次打開付款頁
+                    </a>
+                  </>
+                ) : null}
+              </p>
+            )}
             {paymentMethod === 'cash' && (
               <div className="mb-3 space-y-2">
                 <label className="text-xs text-slate-500">實收現金</label>
@@ -1488,7 +1542,9 @@ export function PosPage() {
               onClick={() => void checkout()}
               className="h-11 w-full rounded-md bg-sky-600 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
             >
-              {checkingOut ? '處理中…' : '確認收款並完成'}
+              {checkingOut
+                ? (paymentMethod === 'online' || paymentMethod === 'alipayhk' ? '等待付款…' : '處理中…')
+                : (paymentMethod === 'online' || paymentMethod === 'alipayhk' ? '建立付款碼' : '確認收款並完成')}
             </button>
           </div>
         </div>

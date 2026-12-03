@@ -239,4 +239,6 @@ export const PAYMENT_METHODS = [
   { id: 'credit_card', name: '信用卡' },
   { id: 'octopus', name: '八達通' },
   { id: 'fps', name: 'FPS' },
+  { id: 'online', name: '線上付款（Stripe）' },
+  { id: 'alipayhk', name: 'AlipayHK' },
 ] as const

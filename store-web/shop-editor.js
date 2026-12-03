@@ -1,0 +1,179 @@
+const TOKEN_KEY = 'store-web-auth-token-v1';
+let pages = [];
+let page = null;
+let selected = null;
+
+function authHeaders() {
+  const headers = { 'Content-Type': 'application/json' };
+  const token = localStorage.getItem(TOKEN_KEY) || '';
+  if (token) headers.Authorization = 'Bearer ' + token;
+  return headers;
+}
+async function api(path, opts) {
+  const res = await fetch(path, Object.assign({ credentials: 'include', headers: authHeaders() }, opts || {}));
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || '請求失敗');
+  return data;
+}
+function blankFrame() {
+  return { id: 'f' + Date.now().toString(36), x: 8, y: 24 + page.frames.length * 20, w: 36, h: 180, kind: 'text', link: '', text: '新框架', bold: false, align: 'left', fontSize: 18, imageUrl: '' };
+}
+function paint(options = {}) {
+  const canvas = document.getElementById('canvas');
+  canvas.innerHTML = '';
+  page.frames.forEach((frame) => {
+    const el = document.createElement('div');
+    el.className = 'frame' + (selected === frame.id ? ' on' : '');
+    el.style.left = frame.x + '%';
+    el.style.top = frame.y + 'px';
+    el.style.width = frame.w + '%';
+    el.style.height = frame.h + 'px';
+    const preview = document.createElement('div');
+    preview.className = 'preview';
+    preview.style.fontWeight = frame.bold ? '700' : '500';
+    preview.style.textAlign = frame.align;
+    preview.style.fontSize = frame.fontSize + 'px';
+    preview.textContent = frame.kind === 'image' ? (frame.imageUrl || '圖片') : frame.kind === 'products' ? '商品目錄' : (frame.text || '空白');
+    const handle = document.createElement('div');
+    handle.className = 'handle';
+    el.append(preview, handle);
+    el.addEventListener('pointerdown', (ev) => startDrag(ev, frame, ev.target === handle));
+    canvas.appendChild(el);
+  });
+  document.getElementById('title').value = page.title;
+  document.getElementById('slug').value = page.slug;
+  document.getElementById('isHome').checked = !!page.isHome;
+  const sel = document.getElementById('pages');
+  sel.innerHTML = pages.map((p) => `<option value="${p.id || ''}">${p.title}${p.isHome ? '（首頁）' : ''}</option>`).join('');
+  if (page.id) sel.value = page.id;
+  if (!options.keepInspector) renderInspector();
+}
+function renderInspector() {
+  const box = document.getElementById('inspector');
+  const frame = page.frames.find((f) => f.id === selected);
+  if (!frame) {
+    box.innerHTML = '<p>點選畫布上的框架以編輯內容。</p>';
+    return;
+  }
+  box.innerHTML = `
+    <label>內容</label>
+    <select id="kind">
+      <option value="text">文字</option>
+      <option value="image">圖片</option>
+      <option value="products">商品目錄</option>
+      <option value="empty">空白</option>
+    </select>
+    <label>文字</label>
+    <textarea id="text"></textarea>
+    <label><input id="bold" type="checkbox" /> 粗體</label>
+    <label>對齊</label>
+    <select id="align"><option value="left">左</option><option value="center">中</option><option value="right">右</option></select>
+    <label>字級</label>
+    <input id="fontSize" type="number" min="12" max="64" />
+    <label>圖片網址</label>
+    <input id="imageUrl" type="text" />
+    <label>超連結（/shop.html?page=代稱 或 https://）</label>
+    <input id="link" type="text" />
+    <button id="remove" type="button">刪除此框架</button>
+  `;
+  box.querySelector('#kind').value = frame.kind;
+  box.querySelector('#text').value = frame.text;
+  box.querySelector('#bold').checked = frame.bold;
+  box.querySelector('#align').value = frame.align;
+  box.querySelector('#fontSize').value = frame.fontSize;
+  box.querySelector('#imageUrl').value = frame.imageUrl;
+  box.querySelector('#link').value = frame.link;
+  box.querySelectorAll('input,select,textarea').forEach((el) => {
+    el.addEventListener('input', () => {
+      frame.kind = box.querySelector('#kind').value;
+      frame.text = box.querySelector('#text').value;
+      frame.bold = box.querySelector('#bold').checked;
+      frame.align = box.querySelector('#align').value;
+      frame.fontSize = Number(box.querySelector('#fontSize').value) || 18;
+      frame.imageUrl = box.querySelector('#imageUrl').value.trim();
+      frame.link = box.querySelector('#link').value.trim();
+      paint({ keepInspector: true });
+    });
+  });
+  box.querySelector('#remove').onclick = () => {
+    page.frames = page.frames.filter((f) => f.id !== frame.id);
+    selected = null;
+    paint();
+  };
+}
+function startDrag(ev, frame, resize) {
+  ev.preventDefault();
+  selected = frame.id;
+  const canvas = document.getElementById('canvas').getBoundingClientRect();
+  const startX = ev.clientX;
+  const startY = ev.clientY;
+  const orig = { x: frame.x, y: frame.y, w: frame.w, h: frame.h };
+  function move(e) {
+    const dx = ((e.clientX - startX) / canvas.width) * 100;
+    const dy = e.clientY - startY;
+    if (resize) {
+      frame.w = Math.max(8, orig.w + dx);
+      frame.h = Math.max(48, orig.h + dy);
+    } else {
+      frame.x = Math.max(0, orig.x + dx);
+      frame.y = Math.max(0, orig.y + dy);
+    }
+    paint({ keepInspector: true });
+  }
+  function up() {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+  }
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  paint();
+}
+function readPageFields() {
+  page.title = document.getElementById('title').value.trim() || '未命名頁面';
+  page.slug = document.getElementById('slug').value.trim().toLowerCase();
+  page.isHome = document.getElementById('isHome').checked;
+}
+document.getElementById('addFrame').onclick = () => {
+  page.frames.push(blankFrame());
+  selected = page.frames[page.frames.length - 1].id;
+  paint();
+};
+document.getElementById('addPage').onclick = () => {
+  page = { id: '', title: '新頁面', slug: 'page' + Date.now().toString(36).slice(-4), isHome: pages.length === 0, frames: [] };
+  pages = pages.concat(page);
+  selected = null;
+  paint();
+};
+document.getElementById('pages').onchange = () => {
+  page = pages.find((p) => p.id === document.getElementById('pages').value) || page;
+  selected = null;
+  paint();
+};
+document.getElementById('save').onclick = async () => {
+  const msg = document.getElementById('msg');
+  readPageFields();
+  msg.textContent = '儲存中…';
+  try {
+    const data = await api('/api/shop/pages', { method: 'POST', body: JSON.stringify(page) });
+    const saved = data.page;
+    const idx = pages.findIndex((p) => p === page || p.id === saved.id);
+    pages[idx < 0 ? pages.length : idx] = saved;
+    if (saved.isHome) pages.forEach((p) => { if (p.id !== saved.id) p.isHome = false; });
+    page = saved;
+    msg.textContent = '已儲存';
+    paint();
+  } catch (err) {
+    msg.textContent = err.message;
+  }
+};
+(async function init() {
+  try {
+    const data = await api('/api/shop/pages');
+    pages = data.pages || [];
+    if (!pages.length) page = { id: '', title: '首頁', slug: 'home', isHome: true, frames: [] };
+    else page = pages.find((p) => p.isHome) || pages[0];
+    paint();
+  } catch (err) {
+    document.getElementById('msg').textContent = err.message + '。請先登入員工網站。';
+  }
+})();
