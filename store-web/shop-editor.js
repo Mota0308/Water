@@ -2,6 +2,9 @@ const TOKEN_KEY = 'store-web-auth-token-v1';
 let pages = [];
 let page = null;
 let selected = null;
+let mediaFolderId = '';
+let mediaFolders = [];
+let mediaItems = [];
 
 function authHeaders() {
   const headers = { 'Content-Type': 'application/json' };
@@ -184,6 +187,91 @@ document.getElementById('save').onclick = async () => {
     msg.textContent = err.message;
   }
 };
+function applyMediaUrl(url) {
+  const frame = page.frames.find((f) => f.id === selected);
+  if (!frame) {
+    document.getElementById('mediaMsg').textContent = '請先點選一個框架，再選圖片。';
+    return;
+  }
+  if (frame.kind === 'carousel') {
+    frame.slides = frame.slides || [];
+    frame.slides.push({ imageUrl: url, link: '' });
+  } else {
+    frame.kind = frame.kind === 'empty' ? 'image' : frame.kind;
+    if (frame.kind !== 'image' && frame.kind !== 'text') frame.kind = 'image';
+    frame.imageUrl = url;
+  }
+  document.getElementById('mediaMsg').textContent = '已套用圖片';
+  paint();
+}
+async function loadMedia() {
+  const data = await api('/api/shop/media?folderId=' + encodeURIComponent(mediaFolderId));
+  mediaFolders = data.folders || [];
+  mediaItems = data.items || [];
+  const folders = document.getElementById('folders');
+  folders.innerHTML = `<button type="button" class="${mediaFolderId === '' ? 'on' : ''}" data-folder="">全部</button>` +
+    mediaFolders.map((f) => `<button type="button" class="${mediaFolderId === f.id ? 'on' : ''}" data-folder="${f.id}">${f.name}</button>`).join('');
+  const grid = document.getElementById('mediaGrid');
+  grid.innerHTML = mediaItems.map((item) => `
+    <div class="media-card" data-url="${item.url}" data-id="${item.id}">
+      <img alt="" src="${item.url}" />
+      <div class="cap"><span>${item.name || '圖片'}</span><button type="button" data-del="${item.id}">刪</button></div>
+    </div>
+  `).join('') || '<p style="font-size:12px;color:#5c6b80">此資料夾尚無圖片。</p>';
+}
+document.getElementById('folders').addEventListener('click', async (e) => {
+  const folder = e.target?.dataset?.folder;
+  if (folder === undefined) return;
+  mediaFolderId = folder;
+  try { await loadMedia(); } catch (err) { document.getElementById('mediaMsg').textContent = err.message; }
+});
+document.getElementById('mediaGrid').addEventListener('click', async (e) => {
+  const del = e.target?.dataset?.del;
+  if (del) {
+    e.stopPropagation();
+    if (!confirm('刪除這張圖片？')) return;
+    try {
+      await api('/api/shop/media/' + encodeURIComponent(del), { method: 'DELETE' });
+      await loadMedia();
+    } catch (err) { document.getElementById('mediaMsg').textContent = err.message; }
+    return;
+  }
+  const card = e.target.closest('[data-url]');
+  if (card) applyMediaUrl(card.dataset.url);
+});
+document.getElementById('newFolder').onclick = async () => {
+  const name = prompt('資料夾名稱');
+  if (!name) return;
+  try {
+    const data = await api('/api/shop/media/folders', { method: 'POST', body: JSON.stringify({ name }) });
+    mediaFolderId = data.folder.id;
+    await loadMedia();
+  } catch (err) { document.getElementById('mediaMsg').textContent = err.message; }
+};
+document.getElementById('uploadImg').onclick = () => document.getElementById('fileInput').click();
+document.getElementById('fileInput').onchange = async (e) => {
+  const files = [...(e.target.files || [])];
+  e.target.value = '';
+  if (!files.length) return;
+  document.getElementById('mediaMsg').textContent = '上傳中…';
+  try {
+    for (const file of files) {
+      const body = new FormData();
+      body.append('file', file);
+      if (mediaFolderId) body.append('folderId', mediaFolderId);
+      const headers = {};
+      const token = localStorage.getItem(TOKEN_KEY) || '';
+      if (token) headers.Authorization = 'Bearer ' + token;
+      const res = await fetch('/api/shop/media', { method: 'POST', credentials: 'include', headers, body });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '上傳失敗');
+    }
+    await loadMedia();
+    document.getElementById('mediaMsg').textContent = '上傳完成';
+  } catch (err) {
+    document.getElementById('mediaMsg').textContent = err.message;
+  }
+};
 (async function init() {
   try {
     const data = await api('/api/shop/pages');
@@ -191,6 +279,7 @@ document.getElementById('save').onclick = async () => {
     if (!pages.length) page = { id: '', title: '首頁', slug: 'home', isHome: true, notice: '', frames: [] };
     else page = pages.find((p) => p.isHome) || pages[0];
     paint();
+    await loadMedia();
   } catch (err) {
     document.getElementById('msg').textContent = err.message + '。請先登入員工網站。';
   }

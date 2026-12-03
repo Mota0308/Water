@@ -78,6 +78,12 @@ import {
   listShopPages,
   getShopPageBySlug,
   saveShopPage,
+  listShopMedia,
+  createShopMediaFolder,
+  deleteShopMediaFolder,
+  createShopMediaItem,
+  deleteShopMediaItem,
+  getShopMediaFileMeta,
   listPosTransactions,
   getPosTransaction,
   adjustPosProduct,
@@ -1630,6 +1636,89 @@ app.post('/api/shop/pages', requireAuth, async (req, res) => {
   } catch (e) {
     console.error(e);
     res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
+app.get('/api/shop/media', requireAuth, async (req, res) => {
+  try {
+    res.json(await listShopMedia(req.query.folderId || ''));
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
+app.post('/api/shop/media/folders', requireAuth, async (req, res) => {
+  try {
+    res.json({ folder: await createShopMediaFolder(req.body?.name) });
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
+app.delete('/api/shop/media/folders/:id', requireAuth, async (req, res) => {
+  try {
+    res.json(await deleteShopMediaFolder(req.params.id));
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
+app.post('/api/shop/media', requireAuth, upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: '請選擇圖片' });
+    if (!/^image\//i.test(String(req.file.mimetype || ''))) {
+      return res.status(400).json({ error: '只能上傳圖片' });
+    }
+    const saved = await uploadAppFile({
+      buffer: req.file.buffer,
+      filename: decodeUploadFilename(req.file.originalname),
+      mimeType: req.file.mimetype,
+    });
+    const item = await createShopMediaItem({
+      folderId: req.body?.folderId || '',
+      fileId: saved.id,
+      name: decodeUploadFilename(req.file.originalname),
+      mimeType: req.file.mimetype,
+      size: req.file.size,
+    });
+    res.json({ item });
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
+app.delete('/api/shop/media/:id', requireAuth, async (req, res) => {
+  try {
+    res.json(await deleteShopMediaItem(req.params.id));
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
+app.get('/api/shop/media/file/:id', async (req, res) => {
+  try {
+    const meta = await getShopMediaFileMeta(req.params.id);
+    const file = await downloadAppFile(meta.fileId);
+    const name = decodeUploadFilename(file.name || meta.item?.name || 'image');
+    let mimeType = file.mimeType || meta.item?.mimeType || 'image/jpeg';
+    if (/^text\//i.test(mimeType) && !/charset=/i.test(mimeType)) mimeType += '; charset=utf-8';
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    const asciiName = name.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, '');
+    res.setHeader('Content-Disposition', `inline; filename="${asciiName || 'image'}"; filename*=UTF-8''${encodeURIComponent(name)}`);
+    file.stream.on('error', (err) => {
+      console.error(err);
+      if (!res.headersSent) res.status(404).json({ error: 'File not found' });
+    });
+    file.stream.pipe(res);
+  } catch (e) {
+    console.error(e);
+    res.status(404).json({ error: String(e.message || e) });
   }
 });
 

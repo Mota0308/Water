@@ -12,18 +12,27 @@
     button, select, input[type="text"], input[type="number"] { border:1px solid #d5deea; border-radius:8px; padding:8px 10px; background:#fff; }
     button { cursor:pointer; }
     button.primary { background:#0f6e56; color:#fff; border-color:#0f6e56; }
-    main { display:grid; grid-template-columns:280px 1fr; min-height:calc(100vh - 58px); }
-    aside { background:#fff; border-right:1px solid #e4eaf2; padding:14px; }
+    main { display:block; }
+    aside { position:fixed; top:58px; bottom:0; left:0; width:280px; z-index:6; background:#fff; border-right:1px solid #e4eaf2; padding:14px; overflow:auto; box-shadow:0 8px 24px rgba(0,0,0,.06); }
+    #media { left:auto; right:0; width:300px; border-right:0; border-left:1px solid #e4eaf2; }
     label { display:block; font-size:12px; color:#5c6b80; margin:10px 0 4px; }
     textarea { width:100%; min-height:90px; border:1px solid #d5deea; border-radius:8px; padding:8px; }
-    .canvas-wrap { padding:16px; overflow:auto; }
-    #canvas { position:relative; width:100%; min-height:1100px; background:#fff; border:1px dashed #c5d0de; border-radius:12px; }
+    .canvas-wrap { padding:0; }
+    #canvas { position:relative; width:100vw; min-height:calc(100vh - 58px); background:#fff; }
     .frame { position:absolute; border:2px solid #0f6e56; background:rgba(15,110,86,.06); overflow:hidden; cursor:move; }
     .frame.on { outline:2px solid #142033; }
     .frame .handle { position:absolute; right:0; bottom:0; width:16px; height:16px; background:#142033; cursor:nwse-resize; }
     .preview { font-size:13px; padding:8px; pointer-events:none; white-space:pre-wrap; }
     #msg { font-size:13px; color:#0f6e56; }
-    @media (max-width:800px) { main { grid-template-columns:1fr; } }
+    .media-folders { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
+    .media-folders button { font-size:12px; padding:6px 8px; }
+    .media-folders button.on { background:#142033; color:#fff; border-color:#142033; }
+    .media-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+    .media-card { border:1px solid #e4eaf2; border-radius:10px; overflow:hidden; background:#f8fafc; cursor:pointer; }
+    .media-card img { width:100%; height:88px; object-fit:cover; display:block; background:#e8eef6; }
+    .media-card .cap { display:flex; justify-content:space-between; gap:4px; padding:6px; font-size:11px; }
+    .row-actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+    @media (max-width:1100px) { main { grid-template-columns:1fr; } }
   </style>
 </head>
 <body>
@@ -34,6 +43,7 @@
     <button id="addFrame" type="button">加框架</button>
     <button id="save" class="primary" type="button">儲存</button>
     <a href="/shop.html" target="_blank">看前台</a>
+    <a href="/">返回系統</a>
     <span id="msg"></span>
   </header>
   <main>
@@ -48,6 +58,17 @@
       <div id="inspector"><p>點選畫布上的框架以編輯內容。</p></div>
     </aside>
     <div class="canvas-wrap"><div id="canvas"></div></div>
+    <aside id="media">
+      <strong>圖片庫</strong>
+      <div class="row-actions">
+        <button id="newFolder" type="button">新資料夾</button>
+        <button id="uploadImg" type="button">上傳圖片</button>
+        <input id="fileInput" type="file" accept="image/*" multiple hidden />
+      </div>
+      <div class="media-folders" id="folders"></div>
+      <div class="media-grid" id="mediaGrid"></div>
+      <p id="mediaMsg" style="font-size:12px;color:#5c6b80"></p>
+    </aside>
   </main>
   <script src="/shop-editor.js"></script>
 </body>

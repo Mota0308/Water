@@ -7059,7 +7059,7 @@ function render(){
   }
   const views = {
     home: ()=> currentModule==='replenishment' ? vHomeFiltered('rep') : currentModule==='seconds' ? vHomeFiltered('sec') : currentModule==='reviews' ? vReviewBoard() : vHomeFiltered('dev'),
-    shopPages: ()=> '<div class="card" style="padding:0;overflow:hidden;height:calc(100vh - 120px)"><iframe title="網店頁面" src="/shop-editor.html" style="width:100%;height:100%;border:0"></iframe></div>',
+    shopPages: ()=> '<iframe title="網店頁面" src="/shop-editor.html" style="position:fixed;inset:0;width:100vw;height:100vh;border:0;z-index:80;background:#fff"></iframe>',
     reviews: vReviewBoard,
     devList:()=>vList('dev'), repList:()=>vList('rep'), secList:()=>vList('sec'), revList:()=>vList('rev'), myTasks:vMyTasks, addProject:vAddProject, sysLogs:vSysLogs, project:vProject,
     dailyToday:()=>vDailyToday(currentUser), roster:vRoster, clockIn:vClockIn, hold:vHold, dailyProgress:()=>vDailyProgress(currentUser),

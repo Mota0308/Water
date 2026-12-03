@@ -209,9 +209,11 @@ function renderPublished(page) {
   bar.textContent = page.notice || '';
   bar.style.display = page.notice ? 'block' : 'none';
   document.getElementById('cats').style.display = 'none';
+  const main = document.querySelector('main');
+  if (main) { main.style.maxWidth = 'none'; main.style.padding = '0'; main.style.margin = '0'; }
   const grid = document.getElementById('grid');
   grid.style.display = 'block';
-  grid.innerHTML = '<div id="board" style="position:relative;min-height:1100px;background:#fff;border-radius:16px"></div>';
+  grid.innerHTML = '<div id="board" style="position:relative;width:100%;min-height:calc(100vh - 64px);background:#fff"></div>';
   const board = document.getElementById('board');
   const hasProducts = page.frames.some((frame) => frame.kind === 'products' || frame.kind === 'picks');
   document.getElementById('cartBtn').style.display = hasProducts ? '' : 'none';

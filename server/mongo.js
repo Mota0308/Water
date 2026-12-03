@@ -5295,7 +5295,9 @@ function cleanShopLink(raw) {
 
 function cleanShopImage(raw) {
   const imageUrl = String(raw || '').trim().slice(0, 800);
-  return /^https?:\/\//i.test(imageUrl) ? imageUrl : '';
+  if (/^https?:\/\//i.test(imageUrl)) return imageUrl;
+  if (/^\/api\/shop\/media\/file\/[a-zA-Z0-9_-]+$/.test(imageUrl)) return imageUrl;
+  return '';
 }
 
 function sanitizeShopFrame(raw, index) {
@@ -5377,6 +5379,110 @@ export async function saveShopPage(payload = {}) {
   const homeCount = await shopPagesCol().countDocuments({ isHome: true });
   if (!homeCount) await shopPagesCol().updateOne({ id }, { $set: { isHome: true } });
   return publicShopPage(await shopPagesCol().findOne({ id }));
+}
+
+function shopMediaFoldersCol() {
+  return db.collection('shop_media_folders');
+}
+function shopMediaItemsCol() {
+  return db.collection('shop_media_items');
+}
+
+function publicShopMediaFolder(doc) {
+  if (!doc) return null;
+  return {
+    id: String(doc.id),
+    name: String(doc.name || ''),
+    createdAt: doc.createdAt || null,
+  };
+}
+
+function publicShopMediaItem(doc) {
+  if (!doc) return null;
+  return {
+    id: String(doc.id),
+    folderId: String(doc.folderId || ''),
+    name: String(doc.name || ''),
+    fileId: String(doc.fileId || ''),
+    url: `/api/shop/media/file/${encodeURIComponent(String(doc.fileId || doc.id))}`,
+    mimeType: String(doc.mimeType || 'image/jpeg'),
+    size: Number(doc.size) || 0,
+    createdAt: doc.createdAt || null,
+  };
+}
+
+export async function listShopMedia(folderId = '') {
+  await connectMongo();
+  const folders = (await shopMediaFoldersCol().find({}).sort({ name: 1 }).toArray()).map(publicShopMediaFolder);
+  const q = folderId ? { folderId: String(folderId) } : {};
+  const items = (await shopMediaItemsCol().find(q).sort({ createdAt: -1 }).limit(200).toArray()).map(publicShopMediaItem);
+  return { folders, items, folderId: String(folderId || '') };
+}
+
+export async function createShopMediaFolder(name) {
+  await connectMongo();
+  const title = String(name || '').trim().slice(0, 60);
+  if (!title) throw new Error('請輸入資料夾名稱');
+  const id = `folder_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
+  const doc = { _id: id, id, name: title, createdAt: new Date() };
+  await shopMediaFoldersCol().insertOne(doc);
+  return publicShopMediaFolder(doc);
+}
+
+export async function deleteShopMediaFolder(folderId) {
+  await connectMongo();
+  const id = String(folderId || '');
+  const count = await shopMediaItemsCol().countDocuments({ folderId: id });
+  if (count) throw new Error('請先清空資料夾內的圖片');
+  await shopMediaFoldersCol().deleteOne({ id });
+  return { ok: true };
+}
+
+export async function createShopMediaItem({ folderId, fileId, name, mimeType, size }) {
+  await connectMongo();
+  const folder = String(folderId || '');
+  if (folder) {
+    const hit = await shopMediaFoldersCol().findOne({ id: folder });
+    if (!hit) throw new Error('找不到資料夾');
+  }
+  const mime = String(mimeType || '');
+  if (!/^image\//i.test(mime)) throw new Error('只能上傳圖片');
+  const id = `img_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
+  const doc = {
+    _id: id,
+    id,
+    folderId: folder,
+    fileId: String(fileId || ''),
+    name: String(name || '圖片').slice(0, 120),
+    mimeType: mime,
+    size: Number(size) || 0,
+    createdAt: new Date(),
+  };
+  if (!doc.fileId) throw new Error('缺少檔案');
+  await shopMediaItemsCol().insertOne(doc);
+  return publicShopMediaItem(doc);
+}
+
+export async function deleteShopMediaItem(itemId) {
+  await connectMongo();
+  const doc = await shopMediaItemsCol().findOne({ id: String(itemId || '') });
+  if (!doc) throw new Error('找不到圖片');
+  await shopMediaItemsCol().deleteOne({ id: doc.id });
+  try {
+    if (doc.fileId) await deleteFile(doc.fileId);
+  } catch (_) {
+    /* file may already be gone */
+  }
+  return { ok: true };
+}
+
+export async function getShopMediaFileMeta(fileId) {
+  await connectMongo();
+  const id = String(fileId || '');
+  const byFile = await shopMediaItemsCol().findOne({ fileId: id });
+  const byId = byFile || (await shopMediaItemsCol().findOne({ id }));
+  if (!byId) throw new Error('找不到圖片');
+  return { fileId: String(byId.fileId || byId.id), item: publicShopMediaItem(byId) };
 }
 
 /** 可加入 POS 的調動貨品×尺碼（尚未掛靠） */
