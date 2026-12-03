@@ -7136,7 +7136,10 @@ function go(v){
   if(v==='repList'){ listType='rep'; currentModule='replenishment'; }
   if(v==='secList'){ listType='sec'; currentModule='seconds'; }
   if(v==='revList' || v==='reviews'){ listType='rev'; currentModule='reviews'; currentView='reviews'; }
-  if(v==='shopPages'){ currentModule='shopPages'; currentView='shopPages'; }
+  if(v==='shopPages'){
+    location.href = '/shop-canvas/editor.html';
+    return;
+  }
   if(v==='pushNotify' || v==='pushAll' || v==='pushUnread' || v==='pushRead' || v==='pushEnded' || v==='pushMine' || v==='pushCreate' || v==='pushDetail' || v==='pushStats' || v==='pushLogs'){ currentModule='push'; }
   if(v==='createStaff'){ currentModule='createStaff'; }
   if(v==='staffDirectory'){ currentModule='staffDirectory'; }

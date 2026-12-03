@@ -27,6 +27,14 @@
       desktop: viewport === 'mobile' ? other : { ...box },
       mobile: viewport === 'mobile' ? { ...box } : other,
       props: { ...spec.props },
+      action: {
+        type: type === 'button' ? 'link' : 'none',
+        href: '',
+        targetId: '',
+        modalTitle: '',
+        modalBody: '',
+        productId: '',
+      },
       style: {
         backgroundColor: type === 'button' ? '#142033' : 'transparent',
         color: type === 'button' ? '#ffffff' : '#142033',

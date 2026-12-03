@@ -2,9 +2,9 @@
   function boxOf(block, viewport) {
     return viewport === 'mobile' ? block.mobile : block.desktop;
   }
-  function paintBlock(block, viewport) {
+  function paintBlock(block, viewport, mode) {
     const box = boxOf(block, viewport);
-    const el = document.createElement(block.type === 'button' && block.props.href ? 'a' : 'div');
+    const el = document.createElement('div');
     el.dataset.block = block.id;
     el.style.position = 'absolute';
     el.style.left = box.x + 'px';
@@ -37,7 +37,6 @@
       }
     } else if (block.type === 'button') {
       el.textContent = p.label || '按鈕';
-      if (p.href && el.tagName === 'A') el.href = p.href;
       el.style.display = block.visible === false ? 'none' : 'grid';
       el.style.placeItems = 'center';
       el.style.textDecoration = 'none';
@@ -59,22 +58,28 @@
       price.style.padding = '4px 10px 10px';
       el.appendChild(name);
       el.appendChild(price);
-      if (p.href) {
-        el.style.cursor = 'pointer';
-        el.onclick = () => { location.href = p.href; };
-      }
+    }
+    if (mode === 'live') {
+      const action = block.action || { type: p.href ? 'link' : 'none', href: p.href || '' };
+      if (action.type && action.type !== 'none') el.style.cursor = 'pointer';
+      el.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (window.ShopActions) window.ShopActions.run(action, block);
+      });
     }
     return el;
   }
-  function render(host, page, viewport) {
+  function render(host, page, viewport, options) {
     const width = viewport === 'mobile' ? 375 : 1200;
     host.innerHTML = '';
     host.style.width = width + 'px';
     host.style.minHeight = '900px';
     host.style.position = 'relative';
     host.style.background = page.canvas?.backgroundColor || '#fff';
+    const mode = options?.mode === 'live' ? 'live' : 'edit';
     (page.blocks || []).slice().sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0)).forEach((block) => {
-      host.appendChild(paintBlock(block, viewport));
+      host.appendChild(paintBlock(block, viewport, mode));
     });
   }
   root.ShopCanvas = { render, boxOf };

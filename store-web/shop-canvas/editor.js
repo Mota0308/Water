@@ -29,7 +29,7 @@ function selectedBlock() {
   return page.blocks.find((b) => b.id === selected) || null;
 }
 function paint() {
-  ShopCanvas.render(document.getElementById('canvas'), page, viewport);
+  ShopCanvas.render(document.getElementById('canvas'), page, viewport, { mode: preview ? 'live' : 'edit' });
   document.getElementById('desk').classList.toggle('on', viewport === 'desktop');
   document.getElementById('phone').classList.toggle('on', viewport === 'mobile');
   if (!preview) decorate();
@@ -150,6 +150,14 @@ function renderInspector() {
   let html = field('頁面標題', `<input id="title" value="${page.title || ''}">`) +
     field('畫布底色', `<input id="bg" value="${page.canvas.backgroundColor}">`);
   if (!block) { host.innerHTML = html + '<p>點選畫布上的模組。</p>'; bindPageFields(); return; }
+  const action = block.action || { type: 'none', href: '', targetId: '', modalTitle: '', modalBody: '', productId: '' };
+  block.action = action;
+  html += field('點擊行為', `<select id="actionType"><option value="none">無動作</option><option value="link">開啟網址</option><option value="scrollTo">捲動至區塊</option><option value="modal">開啟彈窗</option><option value="addToCart">加入購物車</option></select>`) +
+    field('網址', `<input id="actionHref" value="${action.href || ''}">`) +
+    field('目標區塊 id', `<input id="actionTarget" value="${action.targetId || ''}">`) +
+    field('彈窗標題', `<input id="actionModalTitle" value="${action.modalTitle || ''}">`) +
+    field('彈窗內容', `<textarea id="actionModalBody">${action.modalBody || ''}</textarea>`) +
+    field('購物車商品 id／貨號', `<input id="actionProduct" value="${action.productId || ''}">`);
   const s = block.style;
   html += field('底色', `<input id="backgroundColor" value="${s.backgroundColor}">`) +
     field('字色', `<input id="color" value="${s.color}">`) +
@@ -198,6 +206,18 @@ function renderInspector() {
   if (align) align.value = p.align || 'left';
   const fit = host.querySelector('#fit');
   if (fit) fit.value = p.fit || 'cover';
+  const actionType = host.querySelector('#actionType');
+  if (actionType) actionType.value = block.action.type || 'none';
+  ['actionHref', 'actionTarget', 'actionModalTitle', 'actionModalBody', 'actionProduct', 'actionType'].forEach((id) => {
+    const el = host.querySelector('#' + id);
+    if (!el) return;
+    el.addEventListener('change', () => {
+      snapshot();
+      const map = { actionHref: 'href', actionTarget: 'targetId', actionModalTitle: 'modalTitle', actionModalBody: 'modalBody', actionProduct: 'productId', actionType: 'type' };
+      block.action[map[id]] = el.value;
+      paint();
+    });
+  });
   const pick = host.querySelector('#pick');
   if (pick) pick.onclick = pickImage;
   const fill = host.querySelector('#fillSku');

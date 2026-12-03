@@ -5356,6 +5356,20 @@ function sanitizeCanvasBox(raw, fallback) {
   };
 }
 
+function sanitizeCanvasAction(raw = {}, props = {}) {
+  const type = ['none', 'link', 'scrollTo', 'modal', 'addToCart'].includes(raw.type)
+    ? raw.type
+    : (cleanShopLink(props.href) ? 'link' : 'none');
+  return {
+    type,
+    href: cleanShopLink(raw.href || props.href),
+    targetId: String(raw.targetId || '').trim().slice(0, 40),
+    modalTitle: String(raw.modalTitle || '').slice(0, 80),
+    modalBody: String(raw.modalBody || '').slice(0, 2000),
+    productId: String(raw.productId || props.sku || '').slice(0, 80),
+  };
+}
+
 function sanitizeCanvasBlock(raw, index) {
   const type = ['text', 'image', 'button', 'productCard'].includes(raw?.type) ? raw.type : 'text';
   const defaults = {
@@ -5388,6 +5402,7 @@ function sanitizeCanvasBlock(raw, index) {
       price: String(props.price || '').slice(0, 40),
       sku: String(props.sku || '').slice(0, 80),
     },
+    action: sanitizeCanvasAction(raw?.action, props),
     style: {
       backgroundColor: cleanColor(raw?.style?.backgroundColor, type === 'button' ? '#142033' : 'transparent'),
       color: cleanColor(raw?.style?.color, type === 'button' ? '#ffffff' : '#142033'),

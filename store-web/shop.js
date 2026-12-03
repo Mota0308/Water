@@ -271,9 +271,22 @@ function renderPublished(page) {
       const grid = document.getElementById('grid');
       grid.innerHTML = '<div id="board" style="margin:0 auto"></div>';
       const viewport = window.innerWidth < 760 ? 'mobile' : 'desktop';
-      ShopCanvas.render(document.getElementById('board'), canvas, viewport);
+      if (window.ShopActions) {
+        ShopActions.handlers['shop:addToCart'] = function (detail) {
+          const key = String(detail.productId || detail.sku || '').toLowerCase();
+          const product = state.products.find((item) => String(item.id).toLowerCase() === key || String(item.sku || '').toLowerCase() === key);
+          if (!product) return;
+          const rows = cart();
+          const hit = rows.find((row) => row.id === product.id);
+          if (hit) hit.qty = Math.min(product.stock, hit.qty + 1);
+          else rows.push({ id: product.id, name: product.name, size: product.size, price: product.price, qty: 1 });
+          saveCart(rows);
+          document.getElementById('mask').classList.add('open');
+        };
+      }
+      ShopCanvas.render(document.getElementById('board'), canvas, viewport, { mode: 'live' });
       window.addEventListener('resize', () => {
-        ShopCanvas.render(document.getElementById('board'), canvas, window.innerWidth < 760 ? 'mobile' : 'desktop');
+        ShopCanvas.render(document.getElementById('board'), canvas, window.innerWidth < 760 ? 'mobile' : 'desktop', { mode: 'live' });
       });
       return;
     }
