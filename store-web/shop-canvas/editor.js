@@ -708,9 +708,6 @@ document.getElementById('new-page').onclick = async () => {
   document.getElementById('msg').textContent = '頁面連結 ' + pageHref(data.page.slug);
 };
 document.getElementById('add-page').onclick = () => document.getElementById('new-page').click();
-document.getElementById('page-toggle').onclick = () => {
-  document.getElementById('pages-pop').hidden = !document.getElementById('pages-pop').hidden;
-};
 document.getElementById('chrome').onclick = async () => {
   await persist(false, true);
   const existing = await api('/api/shop/canvas?slug=site-chrome');
