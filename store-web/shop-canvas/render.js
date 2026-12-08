@@ -32,6 +32,7 @@
         const img = document.createElement('img');
         img.src = p.src;
         img.alt = p.alt || '';
+        img.draggable = false;
         img.style.cssText = 'width:100%;height:100%;display:block;object-fit:' + (p.fit || 'cover');
         el.appendChild(img);
       }
@@ -58,6 +59,19 @@
       price.style.padding = '4px 10px 10px';
       el.appendChild(name);
       el.appendChild(price);
+    } else if (block.type === 'card') {
+      el.style.boxShadow = '0 8px 24px rgba(20,32,51,.08)';
+      el.style.border = '1px solid #e4eaf2';
+      el.style.padding = '16px';
+      const title = document.createElement('div');
+      title.textContent = p.label || '';
+      title.style.fontWeight = '700';
+      title.style.marginBottom = '8px';
+      const body = document.createElement('div');
+      body.textContent = p.text || '';
+      body.style.whiteSpace = 'pre-wrap';
+      el.appendChild(title);
+      el.appendChild(body);
     }
     if (mode === 'live') {
       const action = block.action || { type: p.href ? 'link' : 'none', href: p.href || '' };

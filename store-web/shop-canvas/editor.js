@@ -6,6 +6,7 @@ let selected = null;
 let undo = [];
 let redo = [];
 let preview = false;
+let drag = null;
 
 function headers(json) {
   const h = {};
@@ -20,124 +21,96 @@ async function api(path, opts) {
   if (!res.ok) throw new Error(data.error || '請求失敗');
   return data;
 }
+function boxOf(block) { return viewport === 'mobile' ? block.mobile : block.desktop; }
+function designWidth() { return viewport === 'mobile' ? 375 : 1200; }
+function selectedBlock() { return page.blocks.find((b) => b.id === selected) || null; }
 function snapshot() {
   undo.push(JSON.stringify(page));
   if (undo.length > 60) undo.shift();
   redo = [];
 }
-function selectedBlock() {
-  return page.blocks.find((b) => b.id === selected) || null;
+function clearGuides() {
+  document.querySelectorAll('.guide-v,.guide-h').forEach((n) => n.remove());
 }
-function paint() {
-  ShopCanvas.render(document.getElementById('canvas'), page, viewport, { mode: preview ? 'live' : 'edit' });
-  document.getElementById('desk').classList.toggle('on', viewport === 'desktop');
-  document.getElementById('phone').classList.toggle('on', viewport === 'mobile');
-  if (!preview) decorate();
-  renderLayers();
-  renderInspector();
-  if (preview) fitPreview();
-}
-function decorate() {
+function snap(box, block) {
+  clearGuides();
   const canvas = document.getElementById('canvas');
-  canvas.querySelectorAll('[data-block]').forEach((el) => {
-    const block = page.blocks.find((b) => b.id === el.dataset.block);
-    if (!block || block.visible === false) return;
-    el.addEventListener('pointerdown', (ev) => {
-      if (ev.target.dataset.handle) return;
-      startMove(ev, block);
-    });
-    if (block.id === selected) {
-      el.classList.add('block-on');
-      if (!block.locked) handles(el, block);
+  const others = page.blocks.filter((b) => b.id !== block.id && b.visible !== false).map(boxOf);
+  const width = designWidth();
+  let x = box.x;
+  let y = box.y;
+  const xs = [0, (width - box.width) / 2, width - box.width];
+  const ys = [0];
+  others.forEach((o) => {
+    xs.push(o.x, o.x + o.width - box.width, o.x + o.width);
+    ys.push(o.y, o.y + o.height - box.height);
+  });
+  xs.forEach((target) => {
+    if (Math.abs(target - x) <= 6) {
+      x = target;
+      const line = document.createElement('div');
+      line.className = 'guide-v';
+      line.style.left = (target === width - box.width ? target + box.width : target) + 'px';
+      canvas.appendChild(line);
     }
   });
-  canvas.addEventListener('pointerdown', (ev) => {
-    if (ev.target === canvas) { selected = null; paint(); }
-  }, { once: true });
+  ys.forEach((target) => {
+    if (Math.abs(target - y) <= 6) {
+      y = target;
+      const line = document.createElement('div');
+      line.className = 'guide-h';
+      line.style.top = target + 'px';
+      canvas.appendChild(line);
+    }
+  });
+  return { x: Math.round(x), y: Math.round(y) };
 }
-function handles(el, block) {
-  const names = ['nw','n','ne','e','se','s','sw','w'];
-  names.forEach((name) => {
+function applyBox(block) {
+  const el = document.querySelector('[data-block="' + block.id + '"]');
+  if (!el) return;
+  const box = boxOf(block);
+  el.style.left = box.x + 'px';
+  el.style.top = box.y + 'px';
+  el.style.width = box.width + 'px';
+  el.style.height = box.height + 'px';
+  el.style.zIndex = String(block.zIndex || 1);
+  el.style.display = block.visible === false ? 'none' : (block.type === 'button' ? 'grid' : 'block');
+}
+function mountChrome() {
+  document.querySelectorAll('.handle').forEach((n) => n.remove());
+  document.querySelectorAll('.block').forEach((n) => n.classList.remove('on'));
+  const block = selectedBlock();
+  if (!block || preview || block.visible === false) return;
+  const el = document.querySelector('[data-block="' + block.id + '"]');
+  if (!el) return;
+  el.classList.add('on');
+  if (block.locked) return;
+  ['nw','n','ne','e','se','s','sw','w'].forEach((name) => {
     const h = document.createElement('div');
     h.className = 'handle';
     h.dataset.handle = name;
-    const pos = {
-      nw: [0, 0], n: ['50%', 0], ne: ['100%', 0], e: ['100%', '50%'],
-      se: ['100%', '100%'], s: ['50%', '100%'], sw: [0, '100%'], w: [0, '50%'],
-    }[name];
+    const pos = { nw:[0,0], n:['50%',0], ne:['100%',0], e:['100%','50%'], se:['100%','100%'], s:['50%','100%'], sw:[0,'100%'], w:[0,'50%'] }[name];
     h.style.left = pos[0];
     h.style.top = pos[1];
     h.style.transform = 'translate(-50%,-50%)';
-    h.addEventListener('pointerdown', (ev) => startResize(ev, block, name));
+    const cursor = { nw:'nwse-resize', se:'nwse-resize', ne:'nesw-resize', sw:'nesw-resize', n:'ns-resize', s:'ns-resize', e:'ew-resize', w:'ew-resize' }[name];
+    h.style.cursor = cursor;
     el.appendChild(h);
   });
 }
-function guides(box, block) {
+function renderAll() {
   const canvas = document.getElementById('canvas');
-  canvas.querySelectorAll('.guide').forEach((n) => n.remove());
-  const others = page.blocks.filter((b) => b.id !== block.id && b.visible !== false).map((b) => ShopCanvas.boxOf(b, viewport));
-  const width = viewport === 'mobile' ? 375 : 1200;
-  let x = box.x;
-  let y = box.y;
-  const xs = [0, width / 2 - box.width / 2, width - box.width];
-  const ys = [0];
-  others.forEach((o) => { xs.push(o.x, o.x + o.width - box.width); ys.push(o.y, o.y + o.height - box.height); });
-  xs.forEach((target) => { if (Math.abs(target - x) < 6) x = target; });
-  ys.forEach((target) => { if (Math.abs(target - y) < 6) y = target; });
-  return { x, y };
-}
-function startMove(ev, block) {
-  ev.preventDefault();
-  ev.stopPropagation();
-  selected = block.id;
-  if (block.locked) { paint(); return; }
-  snapshot();
-  const box = ShopCanvas.boxOf(block, viewport);
-  const sx = ev.clientX;
-  const sy = ev.clientY;
-  const ox = box.x;
-  const oy = box.y;
-  function move(e) {
-    const next = guides({ x: ox + e.clientX - sx, y: oy + e.clientY - sy, width: box.width, height: box.height }, block);
-    box.x = Math.round(next.x);
-    box.y = Math.round(next.y);
-    paint();
-  }
-  function up() {
-    window.removeEventListener('pointermove', move);
-    window.removeEventListener('pointerup', up);
-  }
-  window.addEventListener('pointermove', move);
-  window.addEventListener('pointerup', up);
-  paint();
-}
-function startResize(ev, block, name) {
-  ev.preventDefault();
-  ev.stopPropagation();
-  snapshot();
-  const box = ShopCanvas.boxOf(block, viewport);
-  const sx = ev.clientX;
-  const sy = ev.clientY;
-  const orig = { ...box };
-  function move(e) {
-    const dx = e.clientX - sx;
-    const dy = e.clientY - sy;
-    if (name.includes('e')) box.width = Math.max(24, orig.width + dx);
-    if (name.includes('s')) box.height = Math.max(24, orig.height + dy);
-    if (name.includes('w')) { box.width = Math.max(24, orig.width - dx); box.x = orig.x + orig.width - box.width; }
-    if (name.includes('n')) { box.height = Math.max(24, orig.height - dy); box.y = orig.y + orig.height - box.height; }
-    paint();
-  }
-  function up() {
-    window.removeEventListener('pointermove', move);
-    window.removeEventListener('pointerup', up);
-  }
-  window.addEventListener('pointermove', move);
-  window.addEventListener('pointerup', up);
+  ShopCanvas.render(canvas, page, viewport, { mode: preview ? 'live' : 'edit' });
+  canvas.querySelectorAll('[data-block]').forEach((el) => el.classList.add('block'));
+  document.getElementById('desk').classList.toggle('on', viewport === 'desktop');
+  document.getElementById('phone').classList.toggle('on', viewport === 'mobile');
+  renderLayers();
+  renderInspector();
+  mountChrome();
+  if (preview) fitPreview();
 }
 function renderLayers() {
-  const host = document.getElementById('layers');
-  host.innerHTML = page.blocks.slice().sort((a, b) => b.zIndex - a.zIndex).map((b) => `
+  document.getElementById('layers').innerHTML = page.blocks.slice().sort((a, b) => b.zIndex - a.zIndex).map((b) => `
     <div class="layer${b.id === selected ? ' on' : ''}" data-id="${b.id}">
       <span>${ShopModel.TYPES[b.type]?.label || b.type}</span>
       <button type="button" data-eye="${b.id}">${b.visible === false ? '顯示' : '隱藏'}</button>
@@ -149,78 +122,70 @@ function renderInspector() {
   const host = document.getElementById('inspector');
   const block = selectedBlock();
   let html = field('頁面標題', `<input id="title" value="${page.title || ''}">`) +
-    field('畫布底色', `<input id="bg" value="${page.canvas.backgroundColor}">`);
-  if (!block) { host.innerHTML = html + '<p>點選畫布上的模組。</p>'; bindPageFields(); return; }
-  const action = block.action || { type: 'none', href: '', targetId: '', modalTitle: '', modalBody: '', productId: '' };
-  block.action = action;
+    field('畫布底色', `<input id="bg" value="${page.canvas.backgroundColor || '#ffffff'}">`);
+  if (!block) {
+    host.innerHTML = html + '<p>點選畫布上的模組，或從上方／左側新增。</p>';
+    bindPageFields();
+    return;
+  }
+  const s = block.style;
+  const p = block.props;
+  const action = block.action || (block.action = { type: 'none', href: '', targetId: '', modalTitle: '', modalBody: '', productId: '' });
+  html += field('底色', `<input id="backgroundColor" value="${s.backgroundColor || ''}">`) +
+    field('字色', `<input id="color" value="${s.color || ''}">`) +
+    field('圓角', `<input id="radius" type="number" value="${s.borderRadius || 0}">`) +
+    field('透明度', `<input id="opacity" type="number" min="0" max="1" step="0.05" value="${s.opacity ?? 1}">`);
+  if (block.type === 'text' || block.type === 'card') {
+    if (block.type === 'card') html += field('卡片標題', `<input id="label" value="${p.label || ''}">`);
+    html += field(block.type === 'card' ? '卡片內容' : '文字', `<textarea id="text">${p.text || ''}</textarea>`) +
+      field('字級', `<input id="fontSize" type="number" value="${p.fontSize || 18}">`) +
+      field('字重', `<select id="fontWeight"><option value="500">一般</option><option value="700">粗體</option></select>`) +
+      field('對齊', `<select id="align"><option value="left">左</option><option value="center">中</option><option value="right">右</option></select>`);
+  } else if (block.type === 'image') {
+    html += field('圖片網址', `<input id="src" value="${p.src || ''}">`) +
+      `<button type="button" id="pick">從圖片庫選擇</button><div id="picker" class="picker"></div>` +
+      field('替代文字', `<input id="alt" value="${p.alt || ''}">`) +
+      field('適配', `<select id="fit"><option value="cover">填滿</option><option value="contain">完整</option></select>`);
+  } else if (block.type === 'button') {
+    html += field('按鈕文字', `<input id="label" value="${p.label || ''}">`);
+  } else if (block.type === 'productCard') {
+    html += field('商品名稱', `<input id="name" value="${p.name || ''}">`) +
+      field('價格', `<input id="price" value="${p.price || ''}">`) +
+      field('貨號', `<input id="sku" value="${p.sku || ''}">`) +
+      `<button type="button" id="fillSku">用貨號帶入</button>` +
+      field('圖片網址', `<input id="src" value="${p.src || ''}">`) +
+      `<button type="button" id="pick">從圖片庫選擇</button><div id="picker" class="picker"></div>`;
+  }
   html += field('點擊行為', `<select id="actionType"><option value="none">無動作</option><option value="link">開啟網址</option><option value="scrollTo">捲動至區塊</option><option value="modal">開啟彈窗</option><option value="addToCart">加入購物車</option></select>`) +
     field('網址', `<input id="actionHref" value="${action.href || ''}">`) +
     field('目標區塊 id', `<input id="actionTarget" value="${action.targetId || ''}">`) +
     field('彈窗標題', `<input id="actionModalTitle" value="${action.modalTitle || ''}">`) +
     field('彈窗內容', `<textarea id="actionModalBody">${action.modalBody || ''}</textarea>`) +
     field('購物車商品 id／貨號', `<input id="actionProduct" value="${action.productId || ''}">`);
-  const s = block.style;
-  html += field('底色', `<input id="backgroundColor" value="${s.backgroundColor}">`) +
-    field('字色', `<input id="color" value="${s.color}">`) +
-    field('圓角', `<input id="radius" type="number" value="${s.borderRadius}">`) +
-    field('透明度', `<input id="opacity" type="number" min="0" max="1" step="0.05" value="${s.opacity}">`);
-  const p = block.props;
-  if (block.type === 'text') {
-    html += field('文字', `<textarea id="text">${p.text || ''}</textarea>`) +
-      field('字級', `<input id="fontSize" type="number" value="${p.fontSize}">`) +
-      field('字重', `<select id="fontWeight"><option value="500">一般</option><option value="700">粗體</option></select>`) +
-      field('對齊', `<select id="align"><option value="left">左</option><option value="center">中</option><option value="right">右</option></select>`);
-  } else if (block.type === 'image') {
-    html += field('圖片網址', `<input id="src" value="${p.src || ''}">`) +
-      `<button type="button" id="pick">從圖片庫選擇</button>` +
-      field('替代文字', `<input id="alt" value="${p.alt || ''}">`) +
-      field('適配', `<select id="fit"><option value="cover">填滿</option><option value="contain">完整</option></select>`);
-  } else if (block.type === 'button') {
-    html += field('按鈕文字', `<input id="label" value="${p.label || ''}">`) +
-      field('連結', `<input id="href" value="${p.href || ''}">`);
-  } else {
-    html += field('商品名稱', `<input id="name" value="${p.name || ''}">`) +
-      field('價格', `<input id="price" value="${p.price || ''}">`) +
-      field('貨號', `<input id="sku" value="${p.sku || ''}">`) +
-      `<button type="button" id="fillSku">用貨號帶入</button>` +
-      field('圖片網址', `<input id="src" value="${p.src || ''}">`) +
-      field('連結', `<input id="href" value="${p.href || ''}">`);
-  }
   host.innerHTML = html;
   bindPageFields();
+  const set = (id, value) => { const el = host.querySelector('#' + id); if (el) el.value = value; };
+  set('fontWeight', p.fontWeight || '500');
+  set('align', p.align || 'left');
+  set('fit', p.fit || 'cover');
+  set('actionType', action.type || 'none');
   host.querySelectorAll('input,textarea,select').forEach((el) => {
     if (el.id === 'title' || el.id === 'bg') return;
     el.addEventListener('change', () => {
       snapshot();
-      if (['backgroundColor', 'color', 'radius', 'opacity'].includes(el.id)) {
-        if (el.id === 'radius') block.style.borderRadius = Number(el.value);
-        else if (el.id === 'opacity') block.style.opacity = Number(el.value);
-        else block.style[el.id] = el.value;
-      } else if (el.id === 'fontSize') block.props.fontSize = Number(el.value);
-      else block.props[el.id] = el.value;
-      paint();
-    });
-  });
-  const weight = host.querySelector('#fontWeight');
-  if (weight) weight.value = p.fontWeight || '500';
-  const align = host.querySelector('#align');
-  if (align) align.value = p.align || 'left';
-  const fit = host.querySelector('#fit');
-  if (fit) fit.value = p.fit || 'cover';
-  const actionType = host.querySelector('#actionType');
-  if (actionType) actionType.value = block.action.type || 'none';
-  ['actionHref', 'actionTarget', 'actionModalTitle', 'actionModalBody', 'actionProduct', 'actionType'].forEach((id) => {
-    const el = host.querySelector('#' + id);
-    if (!el) return;
-    el.addEventListener('change', () => {
-      snapshot();
-      const map = { actionHref: 'href', actionTarget: 'targetId', actionModalTitle: 'modalTitle', actionModalBody: 'modalBody', actionProduct: 'productId', actionType: 'type' };
-      block.action[map[id]] = el.value;
-      paint();
+      if (el.id === 'radius') block.style.borderRadius = Number(el.value);
+      else if (el.id === 'opacity') block.style.opacity = Number(el.value);
+      else if (el.id === 'backgroundColor' || el.id === 'color') block.style[el.id] = el.value;
+      else if (el.id === 'fontSize') block.props.fontSize = Number(el.value);
+      else if (el.id.startsWith('action')) {
+        const map = { actionHref: 'href', actionTarget: 'targetId', actionModalTitle: 'modalTitle', actionModalBody: 'modalBody', actionProduct: 'productId', actionType: 'type' };
+        block.action[map[el.id]] = el.value;
+      } else block.props[el.id] = el.value;
+      renderAll();
     });
   });
   const pick = host.querySelector('#pick');
-  if (pick) pick.onclick = pickImage;
+  if (pick) pick.onclick = showPicker;
   const fill = host.querySelector('#fillSku');
   if (fill) fill.onclick = fillFromSku;
 }
@@ -228,18 +193,21 @@ function bindPageFields() {
   const title = document.getElementById('title');
   const bg = document.getElementById('bg');
   if (title) title.onchange = () => { snapshot(); page.title = title.value; };
-  if (bg) bg.onchange = () => { snapshot(); page.canvas.backgroundColor = bg.value; paint(); };
+  if (bg) bg.onchange = () => { snapshot(); page.canvas.backgroundColor = bg.value; renderAll(); };
 }
-async function pickImage() {
+async function showPicker() {
   const data = await api('/api/shop/media');
-  const item = (data.items || [])[0];
-  const block = selectedBlock();
-  if (!block || !item) { document.getElementById('msg').textContent = '圖片庫是空的'; return; }
-  const choice = prompt('輸入要使用的圖片網址，或直接確定使用最新一張\n' + (data.items || []).map((i) => i.url).join('\n'), item.url);
-  if (!choice) return;
-  snapshot();
-  block.props.src = choice.trim();
-  paint();
+  const box = document.getElementById('picker');
+  box.innerHTML = (data.items || []).map((item) => `<img alt="" data-src="${item.url}" src="${item.url}">`).join('') || '<p>圖片庫是空的</p>';
+  box.onclick = (ev) => {
+    const src = ev.target?.dataset?.src;
+    if (!src) return;
+    const block = selectedBlock();
+    if (!block) return;
+    snapshot();
+    block.props.src = src;
+    renderAll();
+  };
 }
 async function fillFromSku() {
   const block = selectedBlock();
@@ -251,14 +219,19 @@ async function fillFromSku() {
   block.props.name = hit.name;
   block.props.price = 'HK$' + Number(hit.price).toFixed(2);
   if (hit.imageUrl) block.props.src = hit.imageUrl;
-  paint();
+  renderAll();
 }
-function add(type) {
+function add(type, at) {
   snapshot();
   const block = ShopModel.createBlock(type, page.blocks.length, viewport);
+  if (at) {
+    const box = boxOf(block);
+    box.x = at.x;
+    box.y = at.y;
+  }
   page.blocks.push(block);
   selected = block.id;
-  paint();
+  renderAll();
 }
 function order(dir) {
   const block = selectedBlock();
@@ -271,31 +244,117 @@ function order(dir) {
   const z = sorted[i].zIndex;
   sorted[i].zIndex = sorted[j].zIndex;
   sorted[j].zIndex = z;
-  paint();
+  renderAll();
 }
-document.getElementById('library').innerHTML = Object.entries(ShopModel.TYPES).map(([type, spec]) =>
-  `<button type="button" data-add="${type}" style="display:block;width:100%;margin:0 0 8px">${spec.label}</button>`).join('');
+function onPointerDown(ev) {
+  if (preview) return;
+  const handle = ev.target.closest?.('[data-handle]');
+  const blockEl = ev.target.closest?.('[data-block]');
+  if (!handle && !blockEl) {
+    selected = null;
+    mountChrome();
+    renderLayers();
+    renderInspector();
+    return;
+  }
+  const id = (handle ? handle.parentElement : blockEl).dataset.block;
+  const block = page.blocks.find((b) => b.id === id);
+  if (!block) return;
+  selected = block.id;
+  mountChrome();
+  renderLayers();
+  if (block.locked) return;
+  ev.preventDefault();
+  const box = boxOf(block);
+  drag = {
+    id,
+    mode: handle ? handle.dataset.handle : 'move',
+    sx: ev.clientX,
+    sy: ev.clientY,
+    orig: { ...box },
+    before: JSON.stringify(page),
+  };
+  ev.target.setPointerCapture?.(ev.pointerId);
+}
+function onPointerMove(ev) {
+  if (!drag) return;
+  const block = page.blocks.find((b) => b.id === drag.id);
+  const box = boxOf(block);
+  const dx = ev.clientX - drag.sx;
+  const dy = ev.clientY - drag.sy;
+  const o = drag.orig;
+  const name = drag.mode;
+  if (name === 'move') {
+    const next = snap({ ...box, x: o.x + dx, y: o.y + dy }, block);
+    box.x = next.x;
+    box.y = next.y;
+  } else {
+    if (name.includes('e')) box.width = Math.max(24, o.width + dx);
+    if (name.includes('s')) box.height = Math.max(24, o.height + dy);
+    if (name.includes('w')) { box.width = Math.max(24, o.width - dx); box.x = o.x + o.width - box.width; }
+    if (name.includes('n')) { box.height = Math.max(24, o.height - dy); box.y = o.y + o.height - box.height; }
+  }
+  applyBox(block);
+}
+function onPointerUp() {
+  if (!drag) return;
+  clearGuides();
+  const changed = JSON.stringify(page) !== drag.before;
+  if (changed) {
+    undo.push(drag.before);
+    if (undo.length > 60) undo.shift();
+    redo = [];
+  }
+  drag = null;
+}
+function fitPreview() {
+  const canvas = document.getElementById('canvas');
+  const stage = document.getElementById('stage');
+  if (!preview) { canvas.style.transform = ''; return; }
+  const scale = stage.clientWidth / designWidth();
+  canvas.style.transformOrigin = 'top left';
+  canvas.style.transform = 'scale(' + scale + ')';
+}
+document.getElementById('library').innerHTML = '<div class="lib">' + Object.entries(ShopModel.TYPES).map(([type, spec]) =>
+  `<button type="button" draggable="true" data-add="${type}">${spec.label}</button>`).join('') + '</div>';
 document.body.addEventListener('click', (ev) => {
   const addType = ev.target?.dataset?.add;
-  if (addType) add(addType);
+  if (addType && !ev.target.closest('#canvas')) add(addType);
   const eye = ev.target?.dataset?.eye;
   const lock = ev.target?.dataset?.lock;
-  const id = ev.target?.dataset?.id;
-  if (eye) { snapshot(); const b = page.blocks.find((x) => x.id === eye); b.visible = b.visible === false; paint(); }
-  if (lock) { snapshot(); const b = page.blocks.find((x) => x.id === lock); b.locked = !b.locked; paint(); }
-  if (id && !eye && !lock) { selected = id; paint(); }
+  const id = ev.target.closest?.('.layer')?.dataset?.id;
+  if (eye) { snapshot(); const b = page.blocks.find((x) => x.id === eye); b.visible = b.visible === false; renderAll(); }
+  else if (lock) { snapshot(); const b = page.blocks.find((x) => x.id === lock); b.locked = !b.locked; renderAll(); }
+  else if (id) { selected = id; mountChrome(); renderLayers(); renderInspector(); }
 });
+document.getElementById('library').addEventListener('dragstart', (ev) => {
+  const type = ev.target?.dataset?.add;
+  if (type) ev.dataTransfer.setData('text/plain', type);
+});
+const canvas = document.getElementById('canvas');
+canvas.addEventListener('dragover', (ev) => ev.preventDefault());
+canvas.addEventListener('drop', (ev) => {
+  ev.preventDefault();
+  const type = ev.dataTransfer.getData('text/plain');
+  if (!ShopModel.TYPES[type]) return;
+  const rect = canvas.getBoundingClientRect();
+  const scale = preview ? (canvas.getBoundingClientRect().width / designWidth()) : 1;
+  add(type, { x: (ev.clientX - rect.left) / scale, y: (ev.clientY - rect.top) / scale });
+});
+canvas.addEventListener('pointerdown', onPointerDown);
+window.addEventListener('pointermove', onPointerMove);
+window.addEventListener('pointerup', onPointerUp);
 document.getElementById('undo').onclick = () => {
   if (!undo.length) return;
   redo.push(JSON.stringify(page));
   page = JSON.parse(undo.pop());
-  paint();
+  renderAll();
 };
 document.getElementById('redo').onclick = () => {
   if (!redo.length) return;
   undo.push(JSON.stringify(page));
   page = JSON.parse(redo.pop());
-  paint();
+  renderAll();
 };
 document.getElementById('copy').onclick = () => {
   const block = selectedBlock();
@@ -305,40 +364,33 @@ document.getElementById('copy').onclick = () => {
   copy.id = 'b' + Date.now().toString(36);
   copy.desktop.x += 16; copy.desktop.y += 16;
   copy.mobile.x += 16; copy.mobile.y += 16;
-  copy.zIndex = Math.max(...page.blocks.map((b) => b.zIndex), 0) + 1;
+  copy.zIndex = Math.max(0, ...page.blocks.map((b) => b.zIndex || 0)) + 1;
   page.blocks.push(copy);
   selected = copy.id;
-  paint();
+  renderAll();
 };
 document.getElementById('del').onclick = () => {
   if (!selected) return;
   snapshot();
   page.blocks = page.blocks.filter((b) => b.id !== selected);
   selected = null;
-  paint();
+  renderAll();
 };
 document.getElementById('up').onclick = () => order(1);
 document.getElementById('down').onclick = () => order(-1);
-document.getElementById('desk').onclick = () => { viewport = 'desktop'; paint(); };
-document.getElementById('phone').onclick = () => { viewport = 'mobile'; paint(); };
-function fitPreview() {
-  const canvas = document.getElementById('canvas');
-  const stage = document.getElementById('stage');
-  if (!preview) {
-    canvas.style.transform = '';
-    return;
-  }
-  const design = viewport === 'mobile' ? 375 : 1200;
-  const scale = stage.clientWidth / design;
-  canvas.style.transformOrigin = 'top left';
-  canvas.style.transform = 'scale(' + scale + ')';
-  canvas.style.boxShadow = 'none';
-}
+document.getElementById('desk').onclick = () => { viewport = 'desktop'; renderAll(); };
+document.getElementById('phone').onclick = () => { viewport = 'mobile'; renderAll(); };
 document.getElementById('preview').onclick = () => {
   preview = !preview;
   document.body.classList.toggle('preview', preview);
-  paint();
-  fitPreview();
+  renderAll();
+};
+document.getElementById('export').onclick = () => {
+  const blob = new Blob([JSON.stringify({ ...meta, draft: page }, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = (meta.slug || 'storefront') + '.json';
+  a.click();
 };
 async function persist(publish) {
   const msg = document.getElementById('msg');
@@ -348,15 +400,15 @@ async function persist(publish) {
     meta = { id: data.page.id, slug: data.page.slug, isHome: data.page.isHome };
     page = data.page.draft;
     msg.textContent = publish ? '已發布' : '草稿已儲存';
-    paint();
+    renderAll();
   } catch (err) { msg.textContent = err.message; }
 }
 document.getElementById('save').onclick = () => persist(false);
 document.getElementById('publish').onclick = () => persist(true);
 window.addEventListener('keydown', (ev) => {
   const tag = document.activeElement?.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-  if (ev.key === 'Escape') { selected = null; paint(); }
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (ev.key === 'Escape') { selected = null; mountChrome(); renderLayers(); renderInspector(); }
   if (ev.key === 'Delete' || ev.key === 'Backspace') document.getElementById('del').onclick();
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); document.getElementById('undo').onclick(); }
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'y') { ev.preventDefault(); document.getElementById('redo').onclick(); }
@@ -364,15 +416,15 @@ window.addEventListener('keydown', (ev) => {
   const block = selectedBlock();
   if (!block || block.locked) return;
   const step = ev.shiftKey ? 10 : 1;
-  const box = ShopCanvas.boxOf(block, viewport);
-  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(ev.key)) {
+  const box = boxOf(block);
+  if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(ev.key)) {
     ev.preventDefault();
     snapshot();
     if (ev.key === 'ArrowLeft') box.x -= step;
     if (ev.key === 'ArrowRight') box.x += step;
     if (ev.key === 'ArrowUp') box.y -= step;
     if (ev.key === 'ArrowDown') box.y += step;
-    paint();
+    applyBox(block);
   }
 });
 (async function init() {
@@ -385,5 +437,5 @@ window.addEventListener('keydown', (ev) => {
   } catch (err) {
     document.getElementById('msg').textContent = err.message + '。請先登入。';
   }
-  paint();
+  renderAll();
 })();
