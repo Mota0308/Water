@@ -127,6 +127,8 @@ function sectionList() {
 }
 let sectionsOpen = true;
 function renderLayers() {
+  const label = document.getElementById('page-label');
+  if (label) label.textContent = page.title || '頁面';
   document.getElementById('pages').innerHTML = pageChoices.map((item) => {
     const open = item.slug === meta.slug && sectionsOpen;
     const sections = open ? `<div class="tree-nest">${sectionList().map((block) => `
@@ -677,6 +679,9 @@ document.getElementById('new-page').onclick = async () => {
   await loadSlug(data.page.slug);
 };
 document.getElementById('add-page').onclick = () => document.getElementById('new-page').click();
+document.getElementById('page-toggle').onclick = () => {
+  document.getElementById('pages-pop').hidden = !document.getElementById('pages-pop').hidden;
+};
 document.getElementById('chrome').onclick = async () => {
   await persist(false, true);
   const existing = await api('/api/shop/canvas?slug=site-chrome');
