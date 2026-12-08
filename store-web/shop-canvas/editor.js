@@ -154,7 +154,7 @@ function renderInspector() {
   const host = document.getElementById('inspector');
   const block = selectedBlock();
   let html = field('頁面標題', `<input id="title" value="${page.title || ''}">`) +
-    field('畫布底色', `<input id="bg" value="${page.canvas.backgroundColor || '#ffffff'}">`);
+    field('畫布底色', `<input id="bg" type="color" value="${/^#[0-9a-fA-F]{6}$/.test(page.canvas.backgroundColor || '') ? page.canvas.backgroundColor : '#ffffff'}">`);
   if (!block) {
     host.innerHTML = html + '<p>點選畫布上的模組，或從上方／左側新增。</p>';
     bindPageFields();
@@ -170,8 +170,8 @@ function renderInspector() {
     field('類型', `<select id="blockType">${typeOptions}</select>`) +
     field('分類', `<select id="category"><option value="">不指定</option>${categories.map((name) => `<option value="${name}">${name}</option>`).join('')}</select>`);
   const action = block.action || (block.action = { type: 'none', href: '', targetId: '', modalTitle: '', modalBody: '', productId: '' });
-  html += field('底色', `<input id="backgroundColor" value="${s.backgroundColor || ''}">`) +
-    field('字色', `<input id="color" value="${s.color || ''}">`) +
+  html += field('底色', `<input id="backgroundColor" type="color" value="${/^#[0-9a-fA-F]{6}$/.test(s.backgroundColor || '') ? s.backgroundColor : '#ffffff'}">`) +
+    field('字色', `<input id="color" type="color" value="${/^#[0-9a-fA-F]{6}$/.test(s.color || '') ? s.color : '#142033'}">`) +
     field('圓角', `<input id="radius" type="number" value="${s.borderRadius || 0}">`) +
     field('透明度', `<input id="opacity" type="number" min="0" max="1" step="0.05" value="${s.opacity ?? 1}">`);
   if (block.type === 'text' || block.type === 'card') {
