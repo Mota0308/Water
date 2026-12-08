@@ -358,6 +358,7 @@ function showContextMenu(ev) {
   menu.dataset.y = String(ev.clientY);
   if (blockEl) selected = blockEl.dataset.block;
 }
+function fitPreview() {
   const canvas = document.getElementById('canvas');
   const stage = document.getElementById('stage');
   if (!preview) { canvas.style.transform = ''; return; }
