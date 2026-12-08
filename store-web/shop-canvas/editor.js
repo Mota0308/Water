@@ -130,6 +130,10 @@ function renderInspector() {
   }
   const s = block.style;
   const p = block.props;
+  const typeOptions = (block.type === 'module' ? '<option value="module">尚未選擇</option>' : '') +
+    Object.entries(ShopModel.TYPES).filter(([type]) => type !== 'module')
+      .map(([type, spec]) => `<option value="${type}">${spec.label}</option>`).join('');
+  html += field('類型', `<select id="blockType">${typeOptions}</select>`);
   const action = block.action || (block.action = { type: 'none', href: '', targetId: '', modalTitle: '', modalBody: '', productId: '' });
   html += field('底色', `<input id="backgroundColor" value="${s.backgroundColor || ''}">`) +
     field('字色', `<input id="color" value="${s.color || ''}">`) +
@@ -165,6 +169,7 @@ function renderInspector() {
   host.innerHTML = html;
   bindPageFields();
   const set = (id, value) => { const el = host.querySelector('#' + id); if (el) el.value = value; };
+  set('blockType', block.type);
   set('fontWeight', p.fontWeight || '500');
   set('align', p.align || 'left');
   set('fit', p.fit || 'cover');
@@ -172,6 +177,7 @@ function renderInspector() {
   host.querySelectorAll('input,textarea,select').forEach((el) => {
     if (el.id === 'title' || el.id === 'bg') return;
     el.addEventListener('change', () => {
+      if (el.id === 'blockType') { convertSelected(el.value); return; }
       snapshot();
       if (el.id === 'radius') block.style.borderRadius = Number(el.value);
       else if (el.id === 'opacity') block.style.opacity = Number(el.value);
