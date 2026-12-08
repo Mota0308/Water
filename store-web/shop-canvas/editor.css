@@ -51,7 +51,8 @@ aside h3 { margin: 14px 0 8px; font-size: 12px; letter-spacing: .04em; color: #7
 .tree-row.on { background: #e7f4ef; }
 .tree-name { flex: 1; text-align: left; background: transparent; border-radius: 8px; padding: 7px 8px; }
 .tree-move { width: 24px; padding: 0; background: transparent; color: #98a2b3; }
-#pages { margin-bottom: 14px; }
+.tree-nest { margin: 0 0 8px 14px; }
+.tree-add { width: 100%; text-align: left; background: transparent; color: #1d6b57; border-radius: 8px; }
 .tree-x { width: 28px; padding: 0; background: transparent; color: #98a2b3; }
 .tree-row:hover .tree-x { color: #9a3412; }
 .tree-empty { color: #98a2b3; font-size: 13px; }

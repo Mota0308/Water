@@ -125,18 +125,22 @@ function renderAll() {
 function sectionList() {
   return page.blocks.slice().sort((a, b) => (a.desktop?.y || 0) - (b.desktop?.y || 0) || (a.zIndex || 0) - (b.zIndex || 0));
 }
+let sectionsOpen = true;
 function renderLayers() {
-  document.getElementById('pages').innerHTML = pageChoices.map((item) => `
-    <div class="tree-row${item.slug === meta.slug ? ' on' : ''}">
-      <button type="button" class="tree-name" data-page="${item.slug}">${item.title}</button>
+  document.getElementById('pages').innerHTML = pageChoices.map((item) => {
+    const open = item.slug === meta.slug && sectionsOpen;
+    const sections = open ? `<div class="tree-nest">${sectionList().map((block) => `
+      <div class="tree-row${block.id === selected ? ' on' : ''}" data-section="${block.id}">
+        <button type="button" class="tree-move" data-move="-1" data-section="${block.id}">↑</button>
+        <button type="button" class="tree-name" data-section="${block.id}">${ShopModel.TYPES[block.type]?.label || block.type}</button>
+        <button type="button" class="tree-x" data-del-section="${block.id}" title="刪除區段">×</button>
+      </div>`).join('') || '<p class="tree-empty">這個頁面還沒有區段</p>'}
+      <button type="button" class="tree-add" data-add-section="1">＋ 區段</button></div>` : '';
+    return `<div class="tree-row${item.slug === meta.slug ? ' on' : ''}">
+      <button type="button" class="tree-name" data-page="${item.slug}">${open ? '▾' : '▸'} ${item.title}</button>
       <button type="button" class="tree-x" data-del-page="${item.id}" title="刪除頁面">×</button>
-    </div>`).join('') || '<p class="tree-empty">還沒有頁面</p>';
-  document.getElementById('layers').innerHTML = sectionList().map((block) => `
-    <div class="tree-row${block.id === selected ? ' on' : ''}" data-section="${block.id}">
-      <button type="button" class="tree-move" data-move="-1" data-section="${block.id}">↑</button>
-      <button type="button" class="tree-name" data-section="${block.id}">${ShopModel.TYPES[block.type]?.label || block.type}</button>
-      <button type="button" class="tree-x" data-del-section="${block.id}" title="刪除區段">×</button>
-    </div>`).join('') || '<p class="tree-empty">這個頁面還沒有區段</p>';
+    </div>${sections}`;
+  }).join('') || '<p class="tree-empty">還沒有頁面</p>';
 }
 function field(label, html) { return `<label>${label}</label>${html}`; }
 function renderInspector() {
@@ -480,8 +484,25 @@ document.body.addEventListener('click', (ev) => {
   }
   const delPage = ev.target?.dataset?.delPage;
   if (delPage) { deletePage(delPage); return; }
+  if (ev.target?.dataset?.addSection) {
+    ev.stopPropagation();
+    const menu = document.getElementById('type-menu');
+    menu.innerHTML = Object.entries(ShopModel.TYPES).filter(([type]) => type !== 'module').map(([type, spec]) =>
+      `<button type="button" data-add="${type}">${spec.label}</button>`).join('');
+    const rect = ev.target.getBoundingClientRect();
+    menu.hidden = false;
+    menu.style.left = rect.left + 'px';
+    menu.style.top = (rect.bottom + 6) + 'px';
+    return;
+  }
   const pageSlug = ev.target?.dataset?.page;
+  if (pageSlug && pageSlug === meta.slug) {
+    sectionsOpen = !sectionsOpen;
+    renderLayers();
+    return;
+  }
   if (pageSlug && pageSlug !== meta.slug) {
+    sectionsOpen = true;
     persist(false, true).then(() => loadSlug(pageSlug));
     return;
   }
@@ -656,16 +677,6 @@ document.getElementById('new-page').onclick = async () => {
   await loadSlug(data.page.slug);
 };
 document.getElementById('add-page').onclick = () => document.getElementById('new-page').click();
-document.getElementById('add-section').onclick = (ev) => {
-  ev.stopPropagation();
-  const menu = document.getElementById('type-menu');
-  menu.innerHTML = Object.entries(ShopModel.TYPES).filter(([type]) => type !== 'module').map(([type, spec]) =>
-    `<button type="button" data-add="${type}">${spec.label}</button>`).join('');
-  const rect = ev.currentTarget.getBoundingClientRect();
-  menu.hidden = false;
-  menu.style.left = rect.left + 'px';
-  menu.style.top = (rect.bottom + 6) + 'px';
-};
 document.getElementById('chrome').onclick = async () => {
   await persist(false, true);
   const existing = await api('/api/shop/canvas?slug=site-chrome');
