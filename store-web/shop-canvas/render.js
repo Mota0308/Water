@@ -22,7 +22,7 @@
     const p = block.props || {};
     if (block.type === 'text') {
       el.textContent = p.text || '';
-      el.style.fontSize = (p.fontSize || 18) + 'px';
+      el.style.fontSize = ((block.layout && block.layout[viewport] && block.layout[viewport].fontSize) || p.fontSize || 18) + 'px';
       el.style.fontWeight = p.fontWeight || '500';
       el.style.textAlign = p.align || 'left';
       el.style.padding = '8px';
@@ -44,22 +44,42 @@
       el.style.fontWeight = '650';
     } else if (block.type === 'productCard') {
       el.dataset.sku = p.sku || '';
+      el.dataset.collection = p.collection || p.category || '';
       el.innerHTML = '';
-      if (p.src) {
+      el.style.padding = (p.padding || 0) + 'px';
+      const show = (key, fallback) => (typeof p[key] === 'boolean' ? p[key] : fallback);
+      if (show('showImage', true) && p.src) {
         const img = document.createElement('img');
         img.src = p.src;
         img.alt = p.name || '';
         img.style.cssText = 'width:100%;height:58%;object-fit:cover;display:block';
         el.appendChild(img);
       }
-      const name = document.createElement('div');
-      name.textContent = (p.category ? p.category + ' · ' : '') + (p.name || '');
-      name.style.cssText = 'padding:8px 10px 0;font-weight:700';
-      const price = document.createElement('div');
-      price.textContent = p.price || '';
-      price.style.padding = '4px 10px 10px';
-      el.appendChild(name);
-      el.appendChild(price);
+      if (show('showTitle', true)) {
+        const name = document.createElement('div');
+        const head = p.bindMode === 'collection' ? (p.collection || p.category || '分類') : (p.name || '');
+        name.textContent = head;
+        name.style.cssText = 'padding:8px 10px 0;font-weight:700';
+        el.appendChild(name);
+      }
+      if (show('showPrice', true)) {
+        const price = document.createElement('div');
+        price.textContent = p.price || '';
+        price.style.padding = '4px 10px 0';
+        el.appendChild(price);
+      }
+      if (show('showCompare', true) && p.compareAt) {
+        const was = document.createElement('div');
+        was.textContent = p.compareAt;
+        was.style.cssText = 'padding:0 10px 8px;text-decoration:line-through;color:#8aa;font-size:13px';
+        el.appendChild(was);
+      }
+      if (show('showCart', false)) {
+        const cart = document.createElement('div');
+        cart.textContent = '加入購物車';
+        cart.style.cssText = 'margin:8px 10px 10px;background:#142033;color:#fff;text-align:center;border-radius:8px;padding:6px';
+        el.appendChild(cart);
+      }
     } else if (block.type === 'search') {
       el.style.border = '1px solid #d5deea';
       el.style.display = block.visible === false ? 'none' : 'grid';

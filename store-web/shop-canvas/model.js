@@ -3,7 +3,7 @@
     text: { label: '文字方塊', w: 280, h: 80, props: { text: '文字', fontSize: 24, fontWeight: '500', align: 'left' } },
     image: { label: '圖片', w: 320, h: 200, props: { src: '', alt: '', fit: 'cover' } },
     button: { label: '按鈕', w: 180, h: 52, props: { label: '按鈕', href: '' } },
-    productCard: { label: '商品卡片', w: 260, h: 320, props: { name: '商品名稱', price: 'HK$0', src: '', href: '', sku: '' } },
+    productCard: { label: '商品卡片', w: 260, h: 320, props: { name: '商品名稱', price: 'HK$0', src: '', href: '', sku: '', bindMode: 'product', collection: '', compareAt: '', padding: 10, showImage: true, showTitle: true, showPrice: true, showCompare: true, showCart: false } },
     card: { label: '卡片框架', w: 320, h: 220, props: { label: '卡片標題', text: '在這裡寫卡片內容' } },
     search: { label: '搜尋欄', w: 280, h: 48, props: { label: '搜尋商品', href: '' } },
     module: { label: '空白模塊', w: 320, h: 180, props: { text: '點一下選擇類型' } },
@@ -49,5 +49,84 @@
   function clone(value) {
     return JSON.parse(JSON.stringify(value));
   }
-  root.ShopModel = { TYPES, blankPage, createBlock, clone };
+  function num(value, fallback, min, max) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  }
+  function normalizeBlock(raw, index) {
+    const type = TYPES[raw?.type] ? raw.type : 'text';
+    const made = createBlock(type, index, 'desktop');
+    const box = (source, fallback) => ({
+      x: num(source?.x, fallback.x, -200, 4000),
+      y: num(source?.y, fallback.y, -200, 8000),
+      width: num(source?.width, fallback.width, 24, 2400),
+      height: num(source?.height, fallback.height, 24, 2400),
+    });
+    const props = { ...made.props, ...(raw?.props || {}) };
+    props.fontSize = num(props.fontSize, 18, 12, 96);
+    props.padding = num(props.padding, 10, 0, 48);
+    props.bindMode = props.bindMode === 'collection' ? 'collection' : 'product';
+    ['showImage', 'showTitle', 'showPrice', 'showCompare', 'showCart'].forEach((key) => {
+      if (typeof props[key] !== 'boolean') props[key] = made.props[key] !== false;
+    });
+    return {
+      ...made,
+      ...raw,
+      id: String(raw?.id || made.id).slice(0, 40),
+      type,
+      zIndex: num(raw?.zIndex, index + 1, 1, 999),
+      locked: !!raw?.locked,
+      visible: raw?.visible !== false,
+      desktop: box(raw?.desktop, made.desktop),
+      mobile: box(raw?.mobile, made.mobile),
+      props,
+      action: { ...made.action, ...(raw?.action || {}) },
+      style: { ...made.style, ...(raw?.style || {}) },
+      layout: {
+        desktop: { fontSize: num(raw?.layout?.desktop?.fontSize, props.fontSize, 12, 96) },
+        mobile: { fontSize: num(raw?.layout?.mobile?.fontSize, props.fontSize, 14, 96) },
+      },
+    };
+  }
+  function normalize(raw) {
+    const page = raw && typeof raw === 'object' ? raw : blankPage();
+    return {
+      title: String(page.title || '店面頁面').slice(0, 80),
+      viewport: page.viewport === 'mobile' ? 'mobile' : 'desktop',
+      canvas: {
+        desktopWidth: 1200,
+        mobileWidth: 375,
+        backgroundColor: /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(page.canvas?.backgroundColor || '') ? page.canvas.backgroundColor : '#ffffff',
+      },
+      blocks: (Array.isArray(page.blocks) ? page.blocks : []).slice(0, 80).map(normalizeBlock),
+    };
+  }
+  function copyDesktopToMobile(page) {
+    const desktopW = 1200;
+    const mobileW = 375;
+    const pad = 16;
+    const inner = mobileW - pad * 2;
+    const scale = inner / desktopW;
+    page.blocks.forEach((block) => {
+      const desk = block.desktop || {};
+      const width = Math.max(24, Number(desk.width) || 24);
+      const height = Math.max(24, Number(desk.height) || 24);
+      let x = Math.round((Number.isFinite(Number(desk.x)) ? Number(desk.x) : 0) * scale) + pad;
+      let y = Math.max(0, Math.round((Number.isFinite(Number(desk.y)) ? Number(desk.y) : 0) * scale));
+      let w = Math.max(24, Math.round(width * scale));
+      let h = Math.max(24, Math.round(height * scale));
+      if (x < pad) x = pad;
+      if (x + w > mobileW - pad) w = Math.max(24, mobileW - pad - x);
+      if (w > inner) { w = inner; x = pad; }
+      block.mobile = { x, y, width: w, height: h };
+      const base = Number(block.layout?.desktop?.fontSize || block.props?.fontSize || 18);
+      const next = Math.max(14, Math.min(96, Math.round((Number.isFinite(base) ? base : 18) * Math.max(scale, 0.55))));
+      block.layout = block.layout || { desktop: { fontSize: base }, mobile: { fontSize: next } };
+      block.layout.desktop = { fontSize: Number.isFinite(base) ? base : 18 };
+      block.layout.mobile = { fontSize: next };
+    });
+    return page;
+  }
+  root.ShopModel = { TYPES, blankPage, createBlock, clone, normalize, copyDesktopToMobile };
 })(window);

@@ -28,7 +28,9 @@ async function api(path, opts) {
 function boxOf(block) { return viewport === 'mobile' ? block.mobile : block.desktop; }
 function designWidth() { return viewport === 'mobile' ? 375 : 1200; }
 function selectedBlock() { return page.blocks.find((b) => b.id === selected) || null; }
+let dirty = false;
 function snapshot() {
+  dirty = true;
   undo.push(JSON.stringify(page));
   if (undo.length > 60) undo.shift();
   redo = [];
@@ -49,8 +51,8 @@ function snap(box, block) {
   const xs = [0, (width - box.width) / 2, width - box.width];
   const ys = [0];
   others.forEach((o) => {
-    xs.push(o.x, o.x + o.width - box.width, o.x + o.width);
-    ys.push(o.y, o.y + o.height - box.height);
+    xs.push(o.x, o.x + (o.width - box.width) / 2, o.x + o.width - box.width, o.x + o.width / 2 - box.width / 2, o.x + o.width);
+    ys.push(o.y, o.y + (o.height - box.height) / 2, o.y + o.height - box.height, o.y + o.height / 2 - box.height / 2, o.y + o.height);
   });
   xs.forEach((target) => {
     if (Math.abs(target - x) <= 6) {
@@ -91,7 +93,11 @@ function mountChrome() {
   const el = document.querySelector('[data-block="' + block.id + '"]');
   if (!el) return;
   el.classList.add('on');
-  if (block.locked) return;
+  el.classList.toggle('locked', !!block.locked);
+  if (block.locked) {
+    document.getElementById('msg').textContent = '此模塊已鎖定，不能拖曳、縮放或刪除';
+    return;
+  }
   ['nw','n','ne','e','se','s','sw','w'].forEach((name) => {
     const h = document.createElement('div');
     h.className = 'handle';
@@ -168,12 +174,22 @@ function renderInspector() {
   } else if (block.type === 'button' || block.type === 'search') {
     html += field(block.type === 'search' ? '提示文字' : '按鈕文字', `<input id="label" value="${p.label || ''}">`);
   } else if (block.type === 'productCard') {
-    html += field('商品名稱', `<input id="name" value="${p.name || ''}">`) +
-      field('價格', `<input id="price" value="${p.price || ''}">`) +
+    const collections = ['熱銷', '新品', ...categories.filter((name) => name !== '熱銷' && name !== '新品')];
+    html += field('綁定模式', `<select id="bindMode"><option value="product">單一商品</option><option value="collection">分類集合</option></select>`) +
       field('貨號', `<input id="sku" value="${p.sku || ''}">`) +
       `<button type="button" id="fillSku">用貨號帶入</button>` +
+      field('分類集合', `<select id="collection"><option value="">—</option>${collections.map((name) => `<option value="${name}">${name}</option>`).join('')}</select>`) +
+      field('商品名稱', `<input id="name" value="${p.name || ''}">`) +
+      field('價格', `<input id="price" value="${p.price || ''}">`) +
+      field('原價', `<input id="compareAt" value="${p.compareAt || ''}">`) +
       field('圖片網址', `<input id="src" value="${p.src || ''}">`) +
-      `<button type="button" id="pick">從圖片庫選擇</button><div id="picker" class="picker"></div>`;
+      `<button type="button" id="pick">從圖片庫選擇</button><div id="picker" class="picker"></div>` +
+      field('內距', `<input id="padding" type="number" min="0" max="48" value="${p.padding ?? 10}">`) +
+      `<label><input id="showImage" type="checkbox" ${p.showImage !== false ? 'checked' : ''}> 顯示圖片</label>` +
+      `<label><input id="showTitle" type="checkbox" ${p.showTitle !== false ? 'checked' : ''}> 顯示標題</label>` +
+      `<label><input id="showPrice" type="checkbox" ${p.showPrice !== false ? 'checked' : ''}> 顯示價格</label>` +
+      `<label><input id="showCompare" type="checkbox" ${p.showCompare !== false ? 'checked' : ''}> 顯示原價</label>` +
+      `<label><input id="showCart" type="checkbox" ${p.showCart ? 'checked' : ''}> 顯示加入購物車</label>`;
   }
   html += field('超連結', `<input id="actionHref" value="${action.href || p.href || ''}">`) +
     field('點擊行為', `<select id="actionType"><option value="none">無動作</option><option value="link">開啟網址</option><option value="page">開啟站內頁</option><option value="scrollTo">捲動至區塊</option><option value="modal">開啟彈窗</option><option value="addToCart">加入購物車</option></select>`) +
@@ -189,6 +205,10 @@ function renderInspector() {
   set('blockType', block.type);
   set('category', p.category || '');
   set('fontWeight', p.fontWeight || '500');
+  set('bindMode', p.bindMode === 'collection' ? 'collection' : 'product');
+  set('collection', p.collection || p.category || '');
+  const viewSize = block.layout?.[viewport]?.fontSize || p.fontSize || 18;
+  set('fontSize', viewSize);
   set('align', p.align || 'left');
   set('fit', p.fit || 'cover');
   set('actionType', action.type || 'none');
@@ -202,7 +222,13 @@ function renderInspector() {
       if (el.id === 'radius') block.style.borderRadius = Number(el.value);
       else if (el.id === 'opacity') block.style.opacity = Number(el.value);
       else if (el.id === 'backgroundColor' || el.id === 'color') block.style[el.id] = el.value;
-      else if (el.id === 'fontSize') block.props.fontSize = Number(el.value);
+      else if (el.id === 'fontSize') {
+        const size = Math.max(viewport === 'mobile' ? 14 : 12, Number(el.value) || 18);
+        block.layout = block.layout || { desktop: { fontSize: size }, mobile: { fontSize: size } };
+        block.layout[viewport] = { fontSize: size };
+        if (viewport === 'desktop') block.props.fontSize = size;
+      } else if (el.type === 'checkbox') block.props[el.id] = el.checked;
+      else if (el.id === 'padding') block.props.padding = Number(el.value);
       else if (el.id.startsWith('action')) {
         const map = { actionHref: 'href', actionTarget: 'targetId', actionModalTitle: 'modalTitle', actionModalBody: 'modalBody', actionProduct: 'productId', actionType: 'type', actionPage: 'pageSlug' };
         block.action[map[el.id]] = el.value;
@@ -324,6 +350,25 @@ function onPointerMove(ev) {
     if (name.includes('s')) box.height = Math.max(24, o.height + dy);
     if (name.includes('w')) { box.width = Math.max(24, o.width - dx); box.x = o.x + o.width - box.width; }
     if (name.includes('n')) { box.height = Math.max(24, o.height - dy); box.y = o.y + o.height - box.height; }
+    const next = snap(box, block);
+    if (name.includes('w')) {
+      box.width = Math.max(24, box.width + (box.x - next.x));
+      box.x = next.x;
+    }
+    if (name.includes('n')) {
+      box.height = Math.max(24, box.height + (box.y - next.y));
+      box.y = next.y;
+    }
+    if (name.includes('e')) {
+      const right = box.x + box.width;
+      const snapped = Math.abs(next.x + box.width - right) <= 6 ? next.x + box.width : right;
+      box.width = Math.max(24, snapped - box.x);
+    }
+    if (name.includes('s')) {
+      const bottom = box.y + box.height;
+      const snapped = Math.abs(next.y + box.height - bottom) <= 6 ? next.y + box.height : bottom;
+      box.height = Math.max(24, snapped - box.y);
+    }
   }
   applyBox(block);
 }
@@ -453,7 +498,12 @@ document.getElementById('copy').onclick = () => {
   renderAll();
 };
 document.getElementById('del').onclick = () => {
-  if (!selected) return;
+  const block = selectedBlock();
+  if (!block) return;
+  if (block.locked) {
+    document.getElementById('msg').textContent = '此模塊已鎖定，不能刪除';
+    return;
+  }
   snapshot();
   page.blocks = page.blocks.filter((b) => b.id !== selected);
   selected = null;
@@ -491,7 +541,7 @@ document.getElementById('preview').onclick = () => {
   renderAll();
 };
 document.getElementById('export').onclick = () => {
-  const blob = new Blob([JSON.stringify({ ...meta, draft: page }, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ ...meta, viewport, draft: ShopModel.normalize({ ...page, viewport }) }, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = (meta.slug || 'storefront') + '.json';
@@ -503,7 +553,8 @@ async function persist(publish, silent) {
   try {
     const data = await api('/api/shop/canvas', { method: 'POST', body: JSON.stringify({ ...meta, isHome: meta.slug === 'site-chrome' ? false : !!meta.isHome, draft: page, publish }) });
     meta = { id: data.page.id, slug: data.page.slug, isHome: data.page.isHome };
-    page = data.page.draft;
+    page = ShopModel.normalize(data.page.draft);
+    dirty = false;
     if (!silent) msg.textContent = publish ? '已發布' : '草稿已儲存';
     else msg.textContent = '已自動儲存';
     renderAll();
@@ -513,7 +564,7 @@ async function loadSlug(slug) {
   const data = await api('/api/shop/canvas?slug=' + encodeURIComponent(slug || 'home'));
   if (!data.page) return;
   meta = { id: data.page.id, slug: data.page.slug, isHome: data.page.isHome };
-  page = data.page.draft || ShopModel.blankPage();
+  page = ShopModel.normalize(data.page.draft || ShopModel.blankPage());
   undo = [];
   redo = [];
   const live = document.getElementById('live');
@@ -531,21 +582,19 @@ async function refreshPages() {
   const select = document.getElementById('pages');
   select.innerHTML = pageChoices.map((item) => `<option value="${item.slug}">${item.title}</option>`).join('');
 }
+window.addEventListener('beforeunload', (ev) => {
+  if (!dirty) return;
+  ev.preventDefault();
+  ev.returnValue = '';
+});
 document.getElementById('save').onclick = () => persist(false);
 document.getElementById('publish').onclick = () => persist(true);
 document.getElementById('to-phone').onclick = () => {
   snapshot();
-  page.blocks.forEach((block) => {
-    const desk = block.desktop;
-    block.mobile = {
-      x: Math.max(0, Math.round(desk.x * 375 / 1200)),
-      y: desk.y,
-      width: Math.max(24, Math.round(desk.width * 375 / 1200)),
-      height: desk.height,
-    };
-  });
+  ShopModel.copyDesktopToMobile(page);
   viewport = 'mobile';
   renderAll();
+  document.getElementById('msg').textContent = '已按 343/1200 換算手機座標，字級最少 14px，桌面版沒有被改動';
 };
 document.getElementById('pages').onchange = async (ev) => {
   await persist(false, true);
@@ -573,7 +622,7 @@ document.getElementById('chrome').onclick = async () => {
 };
 window.addEventListener('keydown', (ev) => {
   const tag = document.activeElement?.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
   if (ev.key === 'Escape') { selected = null; mountChrome(); renderLayers(); renderInspector(); }
   if (ev.key === 'Delete' || ev.key === 'Backspace') document.getElementById('del').onclick();
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); document.getElementById('undo').onclick(); }
