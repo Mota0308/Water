@@ -185,24 +185,24 @@ function renderInspector() {
       `<button type="button" id="pick">從圖片庫選擇</button><div id="picker" class="picker"></div>` +
       field('替代文字', `<input id="alt" value="${p.alt || ''}">`) +
       field('適配', `<select id="fit"><option value="cover">填滿</option><option value="contain">完整</option></select>`);
+    if (action.type === 'carousel') {
+      if (!Array.isArray(p.slides)) p.slides = [];
+      html += field('自動播放', `<select id="autoplay"><option value="1">開啟</option><option value="0">關閉</option></select>`) +
+        field('間隔秒數', `<input id="interval" type="number" min="2" max="20" value="${p.interval || 4}">`) +
+        `<button type="button" id="add-slide">新增一張</button>` +
+        p.slides.map((slide, index) => `
+          <div class="slide-edit">
+            <label>第 ${index + 1} 張</label>
+            <input data-slide="${index}" data-key="src" placeholder="圖片網址" value="${slide.src || ''}">
+            <button type="button" data-pick-slide="${index}">從圖片庫選擇</button>
+            <input data-slide="${index}" data-key="alt" placeholder="替代文字" value="${slide.alt || ''}">
+            <input data-slide="${index}" data-key="href" placeholder="超連結" value="${slide.href || ''}">
+            <button type="button" data-slide-up="${index}">上移</button>
+            <button type="button" data-slide-del="${index}">刪除</button>
+          </div>`).join('');
+    }
   } else if (block.type === 'button' || block.type === 'search') {
     html += field(block.type === 'search' ? '提示文字' : '按鈕文字', `<input id="label" value="${p.label || ''}">`);
-  } else if (block.type === 'carousel') {
-    if (!Array.isArray(p.slides)) p.slides = [];
-    html += field('自動播放', `<select id="autoplay"><option value="1">開啟</option><option value="0">關閉</option></select>`) +
-      field('間隔秒數', `<input id="interval" type="number" min="2" max="20" value="${p.interval || 4}">`) +
-      `<button type="button" id="add-slide">新增一張</button>` +
-      p.slides.map((slide, index) => `
-        <div class="slide-edit">
-          <label>第 ${index + 1} 張</label>
-          <input data-slide="${index}" data-key="src" placeholder="圖片網址" value="${slide.src || ''}">
-          <button type="button" data-pick-slide="${index}">從圖片庫選擇</button>
-          <input data-slide="${index}" data-key="alt" placeholder="替代文字" value="${slide.alt || ''}">
-          <input data-slide="${index}" data-key="href" placeholder="超連結" value="${slide.href || ''}">
-          <button type="button" data-slide-up="${index}">上移</button>
-          <button type="button" data-slide-del="${index}">刪除</button>
-        </div>`).join('') +
-      `<div id="picker" class="picker"></div>`;
   } else if (block.type === 'productCard') {
     const collections = ['熱銷', '新品', ...categories.filter((name) => name !== '熱銷' && name !== '新品')];
     html += field('綁定模式', `<select id="bindMode"><option value="product">單一商品</option><option value="collection">分類集合</option></select>`) +
@@ -223,7 +223,7 @@ function renderInspector() {
   }
   html += field('超連結', `<input id="actionHref" value="${action.href || p.href || ''}">`) +
     field('填入頁面連結', `<select id="fillHref"><option value="">—</option>${pageChoices.map((item) => `<option value="${pageHref(item.slug)}">${item.title}</option>`).join('')}</select>`) +
-    field('點擊行為', `<select id="actionType"><option value="none">無動作</option><option value="link">開啟網址</option><option value="page">開啟站內頁</option><option value="scrollTo">捲動至區塊</option><option value="modal">開啟彈窗</option><option value="addToCart">加入購物車</option></select>`) +
+    field('點擊行為', `<select id="actionType"><option value="none">無動作</option><option value="link">開啟網址</option><option value="page">開啟站內頁</option>${block.type === 'image' ? '<option value="carousel">輪播圖</option>' : ''}<option value="scrollTo">捲動至區塊</option><option value="modal">開啟彈窗</option><option value="addToCart">加入購物車</option></select>`) +
     field('站內頁', `<select id="actionPage"><option value="">—</option>${pageChoices.map((item) => `<option value="${item.slug}">${item.title}</option>`).join('')}</select>`) +
     (meta.slug === 'site-chrome' ? field('位置', `<select id="slot"><option value="header">頁首</option><option value="footer">頁尾</option></select>`) : '') +
     field('目標區塊 id', `<input id="actionTarget" value="${action.targetId || ''}">`) +
@@ -285,6 +285,10 @@ function renderInspector() {
         const map = { actionHref: 'href', actionTarget: 'targetId', actionModalTitle: 'modalTitle', actionModalBody: 'modalBody', actionProduct: 'productId', actionType: 'type', actionPage: 'pageSlug' };
         block.action[map[el.id]] = el.value;
         if (el.id === 'actionPage' && el.value) block.action.type = 'page';
+        if (el.id === 'actionType' && el.value === 'carousel') {
+          if (!Array.isArray(block.props.slides)) block.props.slides = [];
+          if (!block.props.slides.length && block.props.src) block.props.slides.push({ src: block.props.src, alt: block.props.alt || '', href: '' });
+        }
       } else block.props[el.id] = el.value;
       renderAll();
     });
@@ -511,13 +515,39 @@ function convertSelected(type) {
   hideMenus();
   renderAll();
 }
+function showBehaviorMenu(clientX, clientY) {
+  const menu = document.getElementById('type-menu');
+  const actions = [['none', '無動作'], ['link', '開啟網址'], ['page', '開啟站內頁'], ['carousel', '輪播圖'], ['scrollTo', '捲動至區塊'], ['modal', '開啟彈窗'], ['addToCart', '加入購物車']];
+  menu.innerHTML = actions.map(([type, label]) => `<button type="button" data-behavior="${type}">${label}</button>`).join('');
+  menu.hidden = false;
+  menu.style.left = Math.min(clientX, window.innerWidth - 260) + 'px';
+  menu.style.top = Math.min(clientY, window.innerHeight - 280) + 'px';
+}
+function applyBehavior(kind) {
+  const block = selectedBlock();
+  if (!block || block.type !== 'image') return;
+  snapshot();
+  block.action = block.action || { type: 'none', href: '', targetId: '', modalTitle: '', modalBody: '', productId: '' };
+  block.action.type = kind;
+  if (kind === 'carousel') {
+    if (!Array.isArray(block.props.slides)) block.props.slides = [];
+    if (!block.props.slides.length && block.props.src) block.props.slides.push({ src: block.props.src, alt: block.props.alt || '', href: '' });
+    if (block.props.autoplay == null) block.props.autoplay = true;
+    if (!block.props.interval) block.props.interval = 4;
+  }
+  hideMenus();
+  renderAll();
+}
 function showContextMenu(ev) {
   ev.preventDefault();
   hideMenus();
   const blockEl = ev.target.closest?.('[data-block]');
   const menu = document.getElementById('context-menu');
+  const block = blockEl ? page.blocks.find((item) => item.id === blockEl.dataset.block) : null;
   menu.innerHTML = '<button type="button" data-cmd="add">添加模塊</button>' +
-    (blockEl ? '<button type="button" data-cmd="type">選擇類型</button><button type="button" data-cmd="delete">刪除</button>' : '');
+    (blockEl ? '<button type="button" data-cmd="type">選擇類型</button>' +
+      (block?.type === 'image' ? '<button type="button" data-cmd="behavior">選擇行為</button>' : '') +
+      '<button type="button" data-cmd="delete">刪除</button>' : '');
   menu.hidden = false;
   menu.style.left = ev.clientX + 'px';
   menu.style.top = ev.clientY + 'px';
@@ -670,12 +700,16 @@ document.getElementById('context-menu').addEventListener('click', (ev) => {
     showTypeMenu(Number(document.getElementById('context-menu').dataset.x), Number(document.getElementById('context-menu').dataset.y) + 8);
   } else if (cmd === 'type') {
     showTypeMenu(Number(document.getElementById('context-menu').dataset.x), Number(document.getElementById('context-menu').dataset.y));
+  } else if (cmd === 'behavior') {
+    showBehaviorMenu(Number(document.getElementById('context-menu').dataset.x), Number(document.getElementById('context-menu').dataset.y));
   } else if (cmd === 'delete') document.getElementById('del').onclick();
   document.getElementById('context-menu').hidden = true;
 });
 document.getElementById('type-menu').addEventListener('click', (ev) => {
   const type = ev.target?.dataset?.type;
+  const behavior = ev.target?.dataset?.behavior;
   if (type) convertSelected(type);
+  if (behavior) applyBehavior(behavior);
 });
 window.addEventListener('pointerdown', (ev) => {
   if (!ev.target.closest?.('#context-menu') && !ev.target.closest?.('#type-menu')) hideMenus();

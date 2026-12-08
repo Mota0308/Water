@@ -27,7 +27,7 @@
       el.style.textAlign = p.align || 'left';
       el.style.padding = '8px';
       el.style.whiteSpace = 'pre-wrap';
-    } else if (block.type === 'image') {
+    } else if (block.type === 'image' && block.action?.type !== 'carousel') {
       if (p.src) {
         const img = document.createElement('img');
         img.src = p.src;
@@ -97,7 +97,7 @@
         root.dispatchEvent(new CustomEvent('shop:search', { detail: { q: input.value } }));
       });
       el.appendChild(input);
-    } else if (block.type === 'carousel') {
+    } else if (block.type === 'image' && block.action?.type === 'carousel') {
       const slides = (Array.isArray(p.slides) ? p.slides : []).filter((slide) => slide.src);
       el.style.background = '#e8eef6';
       el.style.display = block.visible === false ? 'none' : 'grid';

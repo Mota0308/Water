@@ -5357,7 +5357,7 @@ function sanitizeCanvasBox(raw, fallback) {
 }
 
 function sanitizeCanvasAction(raw = {}, props = {}) {
-  const type = ['none', 'link', 'page', 'scrollTo', 'modal', 'addToCart'].includes(raw.type)
+  const type = ['none', 'link', 'page', 'carousel', 'scrollTo', 'modal', 'addToCart'].includes(raw.type)
     ? raw.type
     : (cleanShopLink(props.href) ? 'link' : 'none');
   return {
@@ -5372,7 +5372,8 @@ function sanitizeCanvasAction(raw = {}, props = {}) {
 }
 
 function sanitizeCanvasBlock(raw, index) {
-  const type = ['text', 'image', 'button', 'productCard', 'card', 'search', 'module', 'carousel'].includes(raw?.type) ? raw.type : 'text';
+  if (raw?.type === 'carousel') raw = { ...raw, type: 'image', action: { ...(raw.action || {}), type: 'carousel' } };
+  const type = ['text', 'image', 'button', 'productCard', 'card', 'search', 'module'].includes(raw?.type) ? raw.type : 'text';
   const defaults = {
     text: { w: 280, h: 80 },
     image: { w: 320, h: 200 },
@@ -5380,7 +5381,6 @@ function sanitizeCanvasBlock(raw, index) {
     productCard: { w: 260, h: 320 },
     card: { w: 320, h: 220 },
     search: { w: 280, h: 48 },
-    carousel: { w: 640, h: 320 },
     module: { w: 320, h: 180 },
   }[type];
   const fallback = { x: 40, y: 40 + index * 24, width: defaults.w, height: defaults.h };
