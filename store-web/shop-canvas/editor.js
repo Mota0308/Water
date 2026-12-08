@@ -223,13 +223,10 @@ function renderInspector() {
   }
   html += field('超連結', `<input id="actionHref" value="${action.href || p.href || ''}">`) +
     field('填入頁面連結', `<select id="fillHref"><option value="">—</option>${pageChoices.map((item) => `<option value="${pageHref(item.slug)}">${item.title}</option>`).join('')}</select>`) +
-    field('點擊行為', `<select id="actionType"><option value="none">無動作</option><option value="link">開啟網址</option><option value="page">開啟站內頁</option>${block.type === 'image' ? '<option value="carousel">輪播圖</option>' : ''}<option value="scrollTo">捲動至區塊</option><option value="modal">開啟彈窗</option><option value="addToCart">加入購物車</option></select>`) +
-    field('站內頁', `<select id="actionPage"><option value="">—</option>${pageChoices.map((item) => `<option value="${item.slug}">${item.title}</option>`).join('')}</select>`) +
-    (meta.slug === 'site-chrome' ? field('位置', `<select id="slot"><option value="header">頁首</option><option value="footer">頁尾</option></select>`) : '') +
-    field('目標區塊 id', `<input id="actionTarget" value="${action.targetId || ''}">`) +
-    field('彈窗標題', `<input id="actionModalTitle" value="${action.modalTitle || ''}">`) +
-    field('彈窗內容', `<textarea id="actionModalBody">${action.modalBody || ''}</textarea>`) +
-    field('購物車商品 id／貨號', `<input id="actionProduct" value="${action.productId || ''}">`);
+    field('點擊行為', `<select id="actionType"><option value="none">無動作</option>${block.type === 'image' ? '<option value="carousel">輪播圖</option>' : ''}<option value="modal">開啟彈窗</option></select>`) +
+    (action.type === 'modal' ? field('彈窗標題', `<input id="actionModalTitle" value="${action.modalTitle || ''}">`) +
+      field('彈窗內容', `<textarea id="actionModalBody">${action.modalBody || ''}</textarea>`) : '') +
+    (meta.slug === 'site-chrome' ? field('位置', `<select id="slot"><option value="header">頁首</option><option value="footer">頁尾</option></select>`) : '');
   host.innerHTML = html;
   bindPageFields();
   const set = (id, value) => { const el = host.querySelector('#' + id); if (el) el.value = value; };
@@ -254,7 +251,6 @@ function renderInspector() {
         if (!el.value) return;
         snapshot();
         block.action.href = el.value;
-        block.action.type = 'link';
         block.props.href = el.value;
         renderAll();
         return;
@@ -517,7 +513,7 @@ function convertSelected(type) {
 }
 function showBehaviorMenu(clientX, clientY) {
   const menu = document.getElementById('type-menu');
-  const actions = [['none', '無動作'], ['link', '開啟網址'], ['page', '開啟站內頁'], ['carousel', '輪播圖'], ['scrollTo', '捲動至區塊'], ['modal', '開啟彈窗'], ['addToCart', '加入購物車']];
+  const actions = [['none', '無動作'], ['carousel', '輪播圖'], ['modal', '開啟彈窗']];
   menu.innerHTML = actions.map(([type, label]) => `<button type="button" data-behavior="${type}">${label}</button>`).join('');
   menu.hidden = false;
   menu.style.left = Math.min(clientX, window.innerWidth - 260) + 'px';
@@ -591,7 +587,6 @@ document.body.addEventListener('click', (ev) => {
     snapshot();
     block.action = block.action || {};
     block.action.href = useLink;
-    block.action.type = 'link';
     block.props.href = useLink;
     document.getElementById('msg').textContent = '已填入 ' + useLink;
     renderAll();

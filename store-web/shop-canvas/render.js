@@ -164,13 +164,21 @@
       el.appendChild(title);
       el.appendChild(body);
     }
-    if (mode === 'live' && block.type !== 'search') {
-      const action = block.action || { type: p.href ? 'link' : 'none', href: p.href || '' };
-      if (action.type && action.type !== 'none') el.style.cursor = 'pointer';
+    if (mode === 'live' && block.type !== 'search' && block.action?.type !== 'carousel') {
+      const action = block.action || { type: 'none', href: p.href || '' };
+      const href = action.href || p.href || '';
+      if (action.type === 'modal' || href) el.style.cursor = 'pointer';
       el.addEventListener('click', (ev) => {
+        if (action.type === 'modal') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (window.ShopActions) window.ShopActions.run(action, block);
+          return;
+        }
+        if (!href) return;
         ev.preventDefault();
         ev.stopPropagation();
-        if (window.ShopActions) window.ShopActions.run(action, block);
+        location.href = href;
       });
     }
     return el;
