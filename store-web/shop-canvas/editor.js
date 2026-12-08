@@ -622,7 +622,6 @@ document.getElementById('pages').addEventListener('drop', (ev) => {
     renderAll();
   }
 });
-});
 document.body.addEventListener('click', (ev) => {
   const delSection = ev.target?.dataset?.delSection;
   if (delSection) {
