@@ -23,7 +23,6 @@
     <button type="button" id="desk" class="on">桌面</button>
     <button type="button" id="phone">手機</button>
     <button type="button" id="to-phone">複製到手機</button>
-    <select id="pages"></select>
     <button type="button" id="new-page">新頁</button>
     <button type="button" id="chrome">頁首頁尾</button>
     <button type="button" id="save">儲存草稿</button>
@@ -39,10 +38,8 @@
   <div id="type-menu" class="menu type-menu" hidden></div>
   <main>
     <aside>
-      <h3>頁面</h3>
-      <div id="layers"></div>
-      <h3>模塊類型</h3>
-      <div id="library"></div>
+      <div class="tree-head"><span>頁面</span><button type="button" id="add-page">＋</button></div>
+      <div id="layers" class="tree"></div>
     </aside>
     <div id="stage"><div id="canvas"></div></div>
     <aside id="inspector"></aside>

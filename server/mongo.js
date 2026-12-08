@@ -5483,6 +5483,22 @@ export async function saveShopCanvas(payload = {}, publish = false) {
   return getShopCanvasDraft(slug);
 }
 
+export async function deleteShopPage(id) {
+  await connectMongo();
+  const key = String(id || '');
+  const doc = await shopPagesCol().findOne({ id: key });
+  if (!doc) throw new Error('找不到頁面');
+  if (doc.slug === 'site-chrome') throw new Error('頁首頁尾不能從列表刪除');
+  const count = await shopPagesCol().countDocuments({ slug: { $ne: 'site-chrome' } });
+  if (count <= 1) throw new Error('至少要保留一個頁面');
+  await shopPagesCol().deleteOne({ id: key });
+  if (doc.isHome) {
+    const next = await shopPagesCol().findOne({ slug: { $ne: 'site-chrome' } });
+    if (next) await shopPagesCol().updateOne({ id: next.id }, { $set: { isHome: true } });
+  }
+  return { ok: true };
+}
+
 export async function listShopPages() {
   await connectMongo();
   const docs = await shopPagesCol().find({}).sort({ isHome: -1, title: 1 }).toArray();

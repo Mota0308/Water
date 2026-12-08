@@ -76,6 +76,7 @@ import {
   listShopCatalog,
   createShopOrder,
   listShopPages,
+  deleteShopPage,
   getShopPageBySlug,
   saveShopPage,
   getShopCanvasDraft,
@@ -1646,6 +1647,15 @@ app.post('/api/shop/canvas', requireAuth, async (req, res) => {
   try {
     const page = await saveShopCanvas(req.body || {}, !!req.body?.publish);
     res.json({ page });
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
+app.delete('/api/shop/pages/:id', requireAuth, async (req, res) => {
+  try {
+    res.json(await deleteShopPage(req.params.id));
   } catch (e) {
     console.error(e);
     res.status(400).json({ error: String(e.message || e) });

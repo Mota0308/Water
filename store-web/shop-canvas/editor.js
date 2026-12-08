@@ -123,19 +123,11 @@ function renderAll() {
   if (preview) fitPreview();
 }
 function renderLayers() {
-  const rows = (pageChoices.length ? pageChoices : [{ slug: meta.slug || 'home', title: page.title || '目前頁面' }]).map((item) => {
-    const open = item.slug === meta.slug;
-    const modules = open ? `<div class="modules"><button type="button" data-add="module">添加模塊</button>${
-      page.blocks.slice().sort((a, b) => b.zIndex - a.zIndex).map((b) => `
-        <div class="layer${b.id === selected ? ' on' : ''}" data-id="${b.id}">
-          <span>${ShopModel.TYPES[b.type]?.label || b.type}${b.props?.category ? ' · ' + b.props.category : ''}</span>
-          <button type="button" data-eye="${b.id}">${b.visible === false ? '顯示' : '隱藏'}</button>
-          <button type="button" data-lock="${b.id}">${b.locked ? '解鎖' : '鎖定'}</button>
-        </div>`).join('')
-    }</div>` : '';
-    return `<button type="button" class="page-row${open ? ' on' : ''}" data-page="${item.slug}">${item.title}</button>${modules}`;
-  }).join('');
-  document.getElementById('layers').innerHTML = rows;
+  document.getElementById('layers').innerHTML = pageChoices.map((item) => `
+    <div class="tree-row${item.slug === meta.slug ? ' on' : ''}">
+      <button type="button" class="tree-name" data-page="${item.slug}">${item.title}</button>
+      <button type="button" class="tree-x" data-del-page="${item.id}" title="刪除頁面">×</button>
+    </div>`).join('') || '<p class="tree-empty">還沒有頁面</p>';
 }
 function field(label, html) { return `<label>${label}</label>${html}`; }
 function renderInspector() {
@@ -153,7 +145,9 @@ function renderInspector() {
   const typeOptions = (block.type === 'module' ? '<option value="module">尚未選擇</option>' : '') +
     Object.entries(ShopModel.TYPES).filter(([type]) => type !== 'module')
       .map(([type, spec]) => `<option value="${type}">${spec.label}</option>`).join('');
-  html += field('類型', `<select id="blockType">${typeOptions}</select>`) +
+  html += `<label class="check"><input id="visible" type="checkbox" ${block.visible !== false ? 'checked' : ''}> 顯示</label>` +
+    `<label class="check"><input id="locked" type="checkbox" ${block.locked ? 'checked' : ''}> 鎖定</label>` +
+    field('類型', `<select id="blockType">${typeOptions}</select>`) +
     field('分類', `<select id="category"><option value="">不指定</option>${categories.map((name) => `<option value="${name}">${name}</option>`).join('')}</select>`);
   const action = block.action || (block.action = { type: 'none', href: '', targetId: '', modalTitle: '', modalBody: '', productId: '' });
   html += field('底色', `<input id="backgroundColor" value="${s.backgroundColor || ''}">`) +
@@ -218,6 +212,8 @@ function renderInspector() {
     if (el.id === 'title' || el.id === 'bg') return;
     el.addEventListener('change', () => {
       if (el.id === 'blockType') { convertSelected(el.value); return; }
+      if (el.id === 'visible') { snapshot(); block.visible = el.checked; renderAll(); return; }
+      if (el.id === 'locked') { snapshot(); block.locked = el.checked; renderAll(); return; }
       snapshot();
       if (el.id === 'radius') block.style.borderRadius = Number(el.value);
       else if (el.id === 'opacity') block.style.opacity = Number(el.value);
@@ -438,9 +434,12 @@ function fitPreview() {
   canvas.style.transformOrigin = 'top left';
   canvas.style.transform = 'scale(' + scale + ')';
 }
-document.getElementById('library').innerHTML = '<div class="lib">' + Object.entries(ShopModel.TYPES).map(([type, spec]) =>
+const library = document.getElementById('library');
+if (library) library.innerHTML = '<div class="lib">' + Object.entries(ShopModel.TYPES).map(([type, spec]) =>
   `<button type="button" draggable="true" data-add="${type}">${spec.label}</button>`).join('') + '</div>';
 document.body.addEventListener('click', (ev) => {
+  const delPage = ev.target?.dataset?.delPage;
+  if (delPage) { deletePage(delPage); return; }
   const pageSlug = ev.target?.dataset?.page;
   if (pageSlug && pageSlug !== meta.slug) {
     persist(false, true).then(() => loadSlug(pageSlug));
@@ -455,7 +454,7 @@ document.body.addEventListener('click', (ev) => {
   else if (lock) { snapshot(); const b = page.blocks.find((x) => x.id === lock); b.locked = !b.locked; renderAll(); }
   else if (id) { selected = id; mountChrome(); renderLayers(); renderInspector(); }
 });
-document.getElementById('library').addEventListener('dragstart', (ev) => {
+library?.addEventListener('dragstart', (ev) => {
   const type = ev.target?.dataset?.add;
   if (type) ev.dataTransfer.setData('text/plain', type);
 });
@@ -572,15 +571,24 @@ async function loadSlug(slug) {
   const q = meta.slug && meta.slug !== 'home' ? '?page=' + encodeURIComponent(meta.slug) : '';
   live.href = '/shop.html' + q;
   draftLink.href = '/shop.html' + (q ? q + '&draft=1' : '?draft=1');
-  const select = document.getElementById('pages');
-  if (select) select.value = meta.slug;
   renderAll();
 }
 async function refreshPages() {
   const data = await api('/api/shop/pages');
   pageChoices = (data.pages || []).filter((item) => item.slug && item.slug !== 'site-chrome');
-  const select = document.getElementById('pages');
-  select.innerHTML = pageChoices.map((item) => `<option value="${item.slug}">${item.title}</option>`).join('');
+}
+async function deletePage(id) {
+  const item = pageChoices.find((pageItem) => pageItem.id === id);
+  if (!item) return;
+  if (pageChoices.length <= 1) {
+    document.getElementById('msg').textContent = '至少要保留一個頁面';
+    return;
+  }
+  if (!window.confirm('刪除「' + item.title + '」？')) return;
+  await api('/api/shop/pages/' + encodeURIComponent(id), { method: 'DELETE' });
+  await refreshPages();
+  if (meta.slug === item.slug) await loadSlug(pageChoices[0].slug);
+  else renderLayers();
 }
 window.addEventListener('beforeunload', (ev) => {
   if (!dirty) return;
@@ -596,10 +604,6 @@ document.getElementById('to-phone').onclick = () => {
   renderAll();
   document.getElementById('msg').textContent = '已按 343/1200 換算手機座標，字級最少 14px，桌面版沒有被改動';
 };
-document.getElementById('pages').onchange = async (ev) => {
-  await persist(false, true);
-  await loadSlug(ev.target.value);
-};
 document.getElementById('new-page').onclick = async () => {
   const title = window.prompt('新頁面名稱');
   if (!title) return;
@@ -611,6 +615,7 @@ document.getElementById('new-page').onclick = async () => {
   await refreshPages();
   await loadSlug(data.page.slug);
 };
+document.getElementById('add-page').onclick = () => document.getElementById('new-page').click();
 document.getElementById('chrome').onclick = async () => {
   await persist(false, true);
   const existing = await api('/api/shop/canvas?slug=site-chrome');
