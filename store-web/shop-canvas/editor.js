@@ -135,9 +135,9 @@ function renderLayers() {
   if (label) label.textContent = page.title || '頁面';
   document.getElementById('pages').innerHTML = pageChoices.map((item) => {
     const open = item.slug === meta.slug && sectionsOpen;
-    const sections = open ? `<div class="tree-nest">${sectionList().map((block) => `
-      <div class="tree-row${block.id === selected ? ' on' : ''}" data-section="${block.id}">
-        <button type="button" class="tree-move" data-move="-1" data-section="${block.id}">↑</button>
+    const sections = open ? `<div class="tree-nest" id="section-tree">${sectionList().map((block) => `
+      <div class="tree-row${block.id === selected ? ' on' : ''}" data-section="${block.id}" draggable="true">
+        <span class="tree-move" title="拖曳調整同層順序">↕</span>
         <button type="button" class="tree-name" data-section="${block.id}">${ShopModel.TYPES[block.type]?.label || block.type}</button>
         <button type="button" class="tree-x" data-del-section="${block.id}" title="刪除區段">×</button>
       </div>`).join('') || '<p class="tree-empty">這個頁面還沒有區段</p>'}
@@ -373,12 +373,25 @@ function moveSection(id, dir) {
   const i = list.findIndex((block) => block.id === id);
   const j = i + dir;
   if (i < 0 || j < 0 || j >= list.length) return;
+  reorderSections(id, list[j].id);
+}
+function reorderSections(dragId, dropId) {
+  const list = sectionList();
+  const from = list.findIndex((block) => block.id === dragId);
+  const to = list.findIndex((block) => block.id === dropId);
+  if (from < 0 || to < 0 || from === to) return;
   snapshot();
-  ['desktop', 'mobile'].forEach((key) => {
-    const y = list[i][key].y;
-    list[i][key].y = list[j][key].y;
-    list[j][key].y = y;
+  const deskY = list.map((block) => block.desktop.y);
+  const mobY = list.map((block) => block.mobile.y);
+  const z = list.map((block) => block.zIndex || 1);
+  const [item] = list.splice(from, 1);
+  list.splice(to, 0, item);
+  list.forEach((block, index) => {
+    block.desktop.y = deskY[index];
+    block.mobile.y = mobY[index];
+    block.zIndex = z[index];
   });
+  selected = dragId;
   renderAll();
 }
 function order(dir) {
@@ -562,6 +575,34 @@ function fitPreview() {
 const library = document.getElementById('library');
 if (library) library.innerHTML = '<div class="lib">' + Object.entries(ShopModel.TYPES).map(([type, spec]) =>
   `<button type="button" draggable="true" data-add="${type}">${spec.label}</button>`).join('') + '</div>';
+let dragSectionId = '';
+document.getElementById('pages').addEventListener('dragstart', (ev) => {
+  const row = ev.target.closest?.('[data-section][draggable]');
+  if (!row) return;
+  dragSectionId = row.dataset.section;
+  row.classList.add('dragging');
+  ev.dataTransfer.setData('text/plain', dragSectionId);
+  ev.dataTransfer.effectAllowed = 'move';
+});
+document.getElementById('pages').addEventListener('dragend', (ev) => {
+  dragSectionId = '';
+  document.querySelectorAll('.tree-row.dragging,.tree-row.drop-on').forEach((node) => {
+    node.classList.remove('dragging', 'drop-on');
+  });
+});
+document.getElementById('pages').addEventListener('dragover', (ev) => {
+  const row = ev.target.closest?.('[data-section][draggable]');
+  if (!row || !dragSectionId || row.dataset.section === dragSectionId) return;
+  ev.preventDefault();
+  document.querySelectorAll('.tree-row.drop-on').forEach((node) => node.classList.remove('drop-on'));
+  row.classList.add('drop-on');
+});
+document.getElementById('pages').addEventListener('drop', (ev) => {
+  const row = ev.target.closest?.('[data-section][draggable]');
+  if (!row || !dragSectionId) return;
+  ev.preventDefault();
+  reorderSections(dragSectionId, row.dataset.section);
+});
 document.body.addEventListener('click', (ev) => {
   const delSection = ev.target?.dataset?.delSection;
   if (delSection) {
@@ -569,9 +610,6 @@ document.body.addEventListener('click', (ev) => {
     document.getElementById('del').onclick();
     return;
   }
-  const move = ev.target?.dataset?.move;
-  const moveId = ev.target?.dataset?.section;
-  if (move && moveId) { moveSection(moveId, Number(move)); return; }
   const sectionId = ev.target?.closest?.('[data-section]')?.dataset?.section;
   if (sectionId && !ev.target.dataset.page) {
     selected = sectionId;
