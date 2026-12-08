@@ -146,8 +146,8 @@ function renderInspector() {
       `<button type="button" id="pick">從圖片庫選擇</button><div id="picker" class="picker"></div>` +
       field('替代文字', `<input id="alt" value="${p.alt || ''}">`) +
       field('適配', `<select id="fit"><option value="cover">填滿</option><option value="contain">完整</option></select>`);
-  } else if (block.type === 'button') {
-    html += field('按鈕文字', `<input id="label" value="${p.label || ''}">`);
+  } else if (block.type === 'button' || block.type === 'search') {
+    html += field(block.type === 'search' ? '提示文字' : '按鈕文字', `<input id="label" value="${p.label || ''}">`);
   } else if (block.type === 'productCard') {
     html += field('商品名稱', `<input id="name" value="${p.name || ''}">`) +
       field('價格', `<input id="price" value="${p.price || ''}">`) +
@@ -156,8 +156,8 @@ function renderInspector() {
       field('圖片網址', `<input id="src" value="${p.src || ''}">`) +
       `<button type="button" id="pick">從圖片庫選擇</button><div id="picker" class="picker"></div>`;
   }
-  html += field('點擊行為', `<select id="actionType"><option value="none">無動作</option><option value="link">開啟網址</option><option value="scrollTo">捲動至區塊</option><option value="modal">開啟彈窗</option><option value="addToCart">加入購物車</option></select>`) +
-    field('網址', `<input id="actionHref" value="${action.href || ''}">`) +
+  html += field('超連結', `<input id="actionHref" value="${action.href || p.href || ''}">`) +
+    field('點擊行為', `<select id="actionType"><option value="none">無動作</option><option value="link">開啟網址</option><option value="scrollTo">捲動至區塊</option><option value="modal">開啟彈窗</option><option value="addToCart">加入購物車</option></select>`) +
     field('目標區塊 id', `<input id="actionTarget" value="${action.targetId || ''}">`) +
     field('彈窗標題', `<input id="actionModalTitle" value="${action.modalTitle || ''}">`) +
     field('彈窗內容', `<textarea id="actionModalBody">${action.modalBody || ''}</textarea>`) +
@@ -273,11 +273,15 @@ function onPointerDown(ev) {
     sy: ev.clientY,
     orig: { ...box },
     before: JSON.stringify(page),
+    lx: ev.clientX,
+    ly: ev.clientY,
   };
   ev.target.setPointerCapture?.(ev.pointerId);
 }
 function onPointerMove(ev) {
   if (!drag) return;
+  drag.lx = ev.clientX;
+  drag.ly = ev.clientY;
   const block = page.blocks.find((b) => b.id === drag.id);
   const box = boxOf(block);
   const dx = ev.clientX - drag.sx;
@@ -298,6 +302,11 @@ function onPointerMove(ev) {
 }
 function onPointerUp() {
   if (!drag) return;
+  const moved = Math.hypot((drag.lx || drag.sx) - drag.sx, (drag.ly || drag.sy) - drag.sy);
+  const opened = drag.mode === 'move' && moved < 5;
+  const openedId = drag.id;
+  const lx = drag.lx || drag.sx;
+  const ly = drag.ly || drag.sy;
   clearGuides();
   const changed = JSON.stringify(page) !== drag.before;
   if (changed) {
@@ -306,8 +315,49 @@ function onPointerUp() {
     redo = [];
   }
   drag = null;
+  const openedBlock = page.blocks.find((b) => b.id === openedId);
+  if (opened && openedBlock && openedBlock.type === 'module') showTypeMenu(lx, ly);
 }
-function fitPreview() {
+function hideMenus() {
+  document.getElementById('context-menu').hidden = true;
+  document.getElementById('type-menu').hidden = true;
+}
+function showTypeMenu(clientX, clientY) {
+  const menu = document.getElementById('type-menu');
+  menu.innerHTML = Object.entries(ShopModel.TYPES).filter(([type]) => type !== 'module').map(([type, spec]) =>
+    `<button type="button" data-type="${type}">${spec.label}</button>`).join('');
+  menu.hidden = false;
+  menu.style.left = Math.min(clientX, window.innerWidth - 260) + 'px';
+  menu.style.top = Math.min(clientY, window.innerHeight - 220) + 'px';
+}
+function convertSelected(type) {
+  const block = selectedBlock();
+  if (!block || !ShopModel.TYPES[type] || type === 'module') return;
+  snapshot();
+  const spec = ShopModel.TYPES[type];
+  const href = block.action?.href || '';
+  block.type = type;
+  block.props = { ...spec.props, href };
+  block.action = { type: href ? 'link' : 'none', href, targetId: '', modalTitle: '', modalBody: '', productId: '' };
+  if (type === 'button') block.style.backgroundColor = '#142033';
+  if (type === 'button') block.style.color = '#ffffff';
+  hideMenus();
+  renderAll();
+}
+function showContextMenu(ev) {
+  ev.preventDefault();
+  hideMenus();
+  const blockEl = ev.target.closest?.('[data-block]');
+  const menu = document.getElementById('context-menu');
+  menu.innerHTML = '<button type="button" data-cmd="add">添加模塊</button>' +
+    (blockEl ? '<button type="button" data-cmd="type">選擇類型</button><button type="button" data-cmd="delete">刪除</button>' : '');
+  menu.hidden = false;
+  menu.style.left = ev.clientX + 'px';
+  menu.style.top = ev.clientY + 'px';
+  menu.dataset.x = String(ev.clientX);
+  menu.dataset.y = String(ev.clientY);
+  if (blockEl) selected = blockEl.dataset.block;
+}
   const canvas = document.getElementById('canvas');
   const stage = document.getElementById('stage');
   if (!preview) { canvas.style.transform = ''; return; }
@@ -380,6 +430,28 @@ document.getElementById('up').onclick = () => order(1);
 document.getElementById('down').onclick = () => order(-1);
 document.getElementById('desk').onclick = () => { viewport = 'desktop'; renderAll(); };
 document.getElementById('phone').onclick = () => { viewport = 'mobile'; renderAll(); };
+document.getElementById('stage').addEventListener('contextmenu', showContextMenu);
+document.getElementById('context-menu').addEventListener('click', (ev) => {
+  const cmd = ev.target?.dataset?.cmd;
+  if (cmd === 'add') {
+    const canvasEl = document.getElementById('canvas');
+    const rect = canvasEl.getBoundingClientRect();
+    const x = Number(document.getElementById('context-menu').dataset.x) - rect.left;
+    const y = Number(document.getElementById('context-menu').dataset.y) - rect.top;
+    add('module', { x: Math.max(0, x), y: Math.max(0, y) });
+    showTypeMenu(Number(document.getElementById('context-menu').dataset.x), Number(document.getElementById('context-menu').dataset.y) + 8);
+  } else if (cmd === 'type') {
+    showTypeMenu(Number(document.getElementById('context-menu').dataset.x), Number(document.getElementById('context-menu').dataset.y));
+  } else if (cmd === 'delete') document.getElementById('del').onclick();
+  document.getElementById('context-menu').hidden = true;
+});
+document.getElementById('type-menu').addEventListener('click', (ev) => {
+  const type = ev.target?.dataset?.type;
+  if (type) convertSelected(type);
+});
+window.addEventListener('pointerdown', (ev) => {
+  if (!ev.target.closest?.('#context-menu') && !ev.target.closest?.('#type-menu')) hideMenus();
+});
 document.getElementById('preview').onclick = () => {
   preview = !preview;
   document.body.classList.toggle('preview', preview);

@@ -59,6 +59,19 @@
       price.style.padding = '4px 10px 10px';
       el.appendChild(name);
       el.appendChild(price);
+    } else if (block.type === 'search') {
+      el.style.border = '1px solid #d5deea';
+      el.style.display = block.visible === false ? 'none' : 'grid';
+      el.style.placeItems = 'center start';
+      el.style.padding = '0 14px';
+      el.textContent = p.label || '搜尋商品';
+      el.style.color = '#5c6b80';
+    } else if (block.type === 'module') {
+      el.style.border = '1.5px dashed #0f6e56';
+      el.style.display = block.visible === false ? 'none' : 'grid';
+      el.style.placeItems = 'center';
+      el.style.color = '#0f6e56';
+      el.textContent = '點一下選擇類型';
     } else if (block.type === 'card') {
       el.style.boxShadow = '0 8px 24px rgba(20,32,51,.08)';
       el.style.border = '1px solid #e4eaf2';

@@ -5,6 +5,8 @@
     button: { label: '按鈕', w: 180, h: 52, props: { label: '按鈕', href: '' } },
     productCard: { label: '商品卡片', w: 260, h: 320, props: { name: '商品名稱', price: 'HK$0', src: '', href: '', sku: '' } },
     card: { label: '卡片框架', w: 320, h: 220, props: { label: '卡片標題', text: '在這裡寫卡片內容' } },
+    search: { label: '搜尋欄', w: 280, h: 48, props: { label: '搜尋商品', href: '' } },
+    module: { label: '空白模塊', w: 320, h: 180, props: { text: '點一下選擇類型' } },
   };
   function blankPage() {
     return {
@@ -37,9 +39,9 @@
         productId: '',
       },
       style: {
-        backgroundColor: type === 'button' ? '#142033' : (type === 'card' ? '#ffffff' : 'transparent'),
+        backgroundColor: type === 'button' ? '#142033' : (type === 'card' || type === 'module' || type === 'search' ? '#ffffff' : 'transparent'),
         color: type === 'button' ? '#ffffff' : '#142033',
-        borderRadius: type === 'button' || type === 'productCard' || type === 'card' ? 12 : 0,
+        borderRadius: ['button', 'productCard', 'card', 'search', 'module'].includes(type) ? 12 : 0,
         opacity: 1,
       },
     };

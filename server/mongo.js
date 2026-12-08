@@ -5371,13 +5371,15 @@ function sanitizeCanvasAction(raw = {}, props = {}) {
 }
 
 function sanitizeCanvasBlock(raw, index) {
-  const type = ['text', 'image', 'button', 'productCard', 'card'].includes(raw?.type) ? raw.type : 'text';
+  const type = ['text', 'image', 'button', 'productCard', 'card', 'search', 'module'].includes(raw?.type) ? raw.type : 'text';
   const defaults = {
     text: { w: 280, h: 80 },
     image: { w: 320, h: 200 },
     button: { w: 180, h: 52 },
     productCard: { w: 260, h: 320 },
     card: { w: 320, h: 220 },
+    search: { w: 280, h: 48 },
+    module: { w: 320, h: 180 },
   }[type];
   const fallback = { x: 40, y: 40 + index * 24, width: defaults.w, height: defaults.h };
   const props = raw?.props || {};
