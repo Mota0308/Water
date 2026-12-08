@@ -5391,6 +5391,7 @@ function sanitizeCanvasBlock(raw, index) {
     zIndex: clampNum(raw?.zIndex, 1, 999, index + 1),
     locked: !!raw?.locked,
     visible: raw?.visible !== false,
+    parentId: String(raw?.parentId || '').slice(0, 40),
     desktop: sanitizeCanvasBox(raw?.desktop, fallback),
     mobile: sanitizeCanvasBox(raw?.mobile, { x: 16, y: fallback.y, width: Math.min(343, defaults.w), height: defaults.h }),
     props: {

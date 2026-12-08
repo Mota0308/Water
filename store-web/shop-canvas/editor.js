@@ -126,8 +126,18 @@ function renderAll() {
   mountChrome();
   if (preview) fitPreview();
 }
-function sectionList() {
-  return page.blocks.slice().sort((a, b) => (a.desktop?.y || 0) - (b.desktop?.y || 0) || (a.zIndex || 0) - (b.zIndex || 0));
+function childrenOf(parentId) {
+  return page.blocks
+    .filter((block) => (block.parentId || '') === (parentId || ''))
+    .sort((a, b) => (b.zIndex || 0) - (a.zIndex || 0) || (a.desktop?.y || 0) - (b.desktop?.y || 0));
+}
+function sectionRows(parentId, depth) {
+  return childrenOf(parentId).map((block) => `
+    <div class="tree-row${block.id === selected ? ' on' : ''}" data-section="${block.id}" draggable="true" style="margin-left:${depth * 14}px">
+      <span class="tree-move" title="拖到另一列上成為其子元件">↕</span>
+      <button type="button" class="tree-name" data-section="${block.id}">${ShopModel.TYPES[block.type]?.label || block.type}</button>
+      <button type="button" class="tree-x" data-del-section="${block.id}" title="刪除區段">×</button>
+    </div>${sectionRows(block.id, depth + 1)}`).join('');
 }
 let sectionsOpen = true;
 function renderLayers() {
@@ -135,12 +145,7 @@ function renderLayers() {
   if (label) label.textContent = page.title || '頁面';
   document.getElementById('pages').innerHTML = pageChoices.map((item) => {
     const open = item.slug === meta.slug && sectionsOpen;
-    const sections = open ? `<div class="tree-nest" id="section-tree">${sectionList().map((block) => `
-      <div class="tree-row${block.id === selected ? ' on' : ''}" data-section="${block.id}" draggable="true">
-        <span class="tree-move" title="拖曳調整同層順序">↕</span>
-        <button type="button" class="tree-name" data-section="${block.id}">${ShopModel.TYPES[block.type]?.label || block.type}</button>
-        <button type="button" class="tree-x" data-del-section="${block.id}" title="刪除區段">×</button>
-      </div>`).join('') || '<p class="tree-empty">這個頁面還沒有區段</p>'}
+    const sections = open ? `<div class="tree-nest" id="section-tree">${sectionRows('', 0) || '<p class="tree-empty">這個頁面還沒有區段</p>'}
       <button type="button" class="tree-add" data-add-section="1">＋ 區段</button></div>` : '';
     return `<div class="tree-row${item.slug === meta.slug ? ' on' : ''}">
       <button type="button" class="tree-name" data-page="${item.slug}">${open ? '▾' : '▸'} ${item.title}</button>
@@ -368,6 +373,9 @@ function add(type, at) {
   selected = block.id;
   renderAll();
 }
+function sectionList() {
+  return childrenOf('');
+}
 function moveSection(id, dir) {
   const list = sectionList();
   const i = list.findIndex((block) => block.id === id);
@@ -375,24 +383,25 @@ function moveSection(id, dir) {
   if (i < 0 || j < 0 || j >= list.length) return;
   reorderSections(id, list[j].id);
 }
-function reorderSections(dragId, dropId) {
-  const list = sectionList();
-  const from = list.findIndex((block) => block.id === dragId);
-  const to = list.findIndex((block) => block.id === dropId);
-  if (from < 0 || to < 0 || from === to) return;
+function attachChild(dragId, parentId) {
+  if (!dragId || !parentId || dragId === parentId) return;
+  let cursor = parentId;
+  while (cursor) {
+    if (cursor === dragId) return;
+    cursor = page.blocks.find((block) => block.id === cursor)?.parentId || '';
+  }
   snapshot();
-  const deskY = list.map((block) => block.desktop.y);
-  const mobY = list.map((block) => block.mobile.y);
-  const z = list.map((block) => block.zIndex || 1);
-  const [item] = list.splice(from, 1);
-  list.splice(to, 0, item);
-  list.forEach((block, index) => {
-    block.desktop.y = deskY[index];
-    block.mobile.y = mobY[index];
-    block.zIndex = z[index];
-  });
-  selected = dragId;
+  const child = page.blocks.find((block) => block.id === dragId);
+  const parent = page.blocks.find((block) => block.id === parentId);
+  if (!child || !parent) return;
+  child.parentId = parent.id;
+  const siblingZ = page.blocks.filter((block) => block.parentId === parent.id).map((block) => block.zIndex || 1);
+  child.zIndex = Math.max(parent.zIndex || 1, ...siblingZ, 1) + 1;
+  selected = child.id;
   renderAll();
+}
+function reorderSections(dragId, dropId) {
+  attachChild(dragId, dropId);
 }
 function order(dir) {
   const block = selectedBlock();
@@ -599,9 +608,20 @@ document.getElementById('pages').addEventListener('dragover', (ev) => {
 });
 document.getElementById('pages').addEventListener('drop', (ev) => {
   const row = ev.target.closest?.('[data-section][draggable]');
-  if (!row || !dragSectionId) return;
-  ev.preventDefault();
-  reorderSections(dragSectionId, row.dataset.section);
+  if (row && dragSectionId) {
+    ev.preventDefault();
+    attachChild(dragSectionId, row.dataset.section);
+    return;
+  }
+  if (ev.target.closest?.('[data-page]') && dragSectionId) {
+    ev.preventDefault();
+    const child = page.blocks.find((block) => block.id === dragSectionId);
+    if (!child) return;
+    snapshot();
+    child.parentId = '';
+    renderAll();
+  }
+});
 });
 document.body.addEventListener('click', (ev) => {
   const delSection = ev.target?.dataset?.delSection;
@@ -714,6 +734,7 @@ document.getElementById('del').onclick = () => {
   }
   snapshot();
   page.blocks = page.blocks.filter((b) => b.id !== selected);
+  page.blocks.forEach((block) => { if (block.parentId === selected) block.parentId = ''; });
   selected = null;
   renderAll();
 };
