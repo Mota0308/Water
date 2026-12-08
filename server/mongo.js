@@ -5357,12 +5357,13 @@ function sanitizeCanvasBox(raw, fallback) {
 }
 
 function sanitizeCanvasAction(raw = {}, props = {}) {
-  const type = ['none', 'link', 'scrollTo', 'modal', 'addToCart'].includes(raw.type)
+  const type = ['none', 'link', 'page', 'scrollTo', 'modal', 'addToCart'].includes(raw.type)
     ? raw.type
     : (cleanShopLink(props.href) ? 'link' : 'none');
   return {
     type,
     href: cleanShopLink(raw.href || props.href),
+    pageSlug: String(raw.pageSlug || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40),
     targetId: String(raw.targetId || '').trim().slice(0, 40),
     modalTitle: String(raw.modalTitle || '').slice(0, 80),
     modalBody: String(raw.modalBody || '').slice(0, 2000),
@@ -5404,6 +5405,7 @@ function sanitizeCanvasBlock(raw, index) {
       name: String(props.name || '').slice(0, 120),
       price: String(props.price || '').slice(0, 40),
       sku: String(props.sku || '').slice(0, 80),
+      slot: props.slot === 'footer' ? 'footer' : 'header',
     },
     action: sanitizeCanvasAction(raw?.action, props),
     style: {
@@ -5453,7 +5455,7 @@ export async function saveShopCanvas(payload = {}, publish = false) {
   if (!slug) slug = 'home';
   const clash = await shopPagesCol().findOne({ slug, id: { $ne: id } });
   if (clash) throw new Error('這個網址代稱已有頁面');
-  const wantHome = payload.isHome !== false;
+  const wantHome = payload.isHome === true;
   if (wantHome) await shopPagesCol().updateMany({ id: { $ne: id } }, { $set: { isHome: false } });
   const now = new Date();
   const $set = { id, slug, title, isHome: wantHome, draft, updatedAt: now, frames: [] };

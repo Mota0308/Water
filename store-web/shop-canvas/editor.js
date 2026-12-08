@@ -7,6 +7,9 @@ let undo = [];
 let redo = [];
 let preview = false;
 let drag = null;
+let ready = false;
+let saveTimer = null;
+let pageChoices = [];
 
 function headers(json) {
   const h = {};
@@ -28,6 +31,9 @@ function snapshot() {
   undo.push(JSON.stringify(page));
   if (undo.length > 60) undo.shift();
   redo = [];
+  if (!ready) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => persist(false, true), 1200);
 }
 function clearGuides() {
   document.querySelectorAll('.guide-v,.guide-h').forEach((n) => n.remove());
@@ -161,7 +167,9 @@ function renderInspector() {
       `<button type="button" id="pick">從圖片庫選擇</button><div id="picker" class="picker"></div>`;
   }
   html += field('超連結', `<input id="actionHref" value="${action.href || p.href || ''}">`) +
-    field('點擊行為', `<select id="actionType"><option value="none">無動作</option><option value="link">開啟網址</option><option value="scrollTo">捲動至區塊</option><option value="modal">開啟彈窗</option><option value="addToCart">加入購物車</option></select>`) +
+    field('點擊行為', `<select id="actionType"><option value="none">無動作</option><option value="link">開啟網址</option><option value="page">開啟站內頁</option><option value="scrollTo">捲動至區塊</option><option value="modal">開啟彈窗</option><option value="addToCart">加入購物車</option></select>`) +
+    field('站內頁', `<select id="actionPage"><option value="">—</option>${pageChoices.map((item) => `<option value="${item.slug}">${item.title}</option>`).join('')}</select>`) +
+    (meta.slug === 'site-chrome' ? field('位置', `<select id="slot"><option value="header">頁首</option><option value="footer">頁尾</option></select>`) : '') +
     field('目標區塊 id', `<input id="actionTarget" value="${action.targetId || ''}">`) +
     field('彈窗標題', `<input id="actionModalTitle" value="${action.modalTitle || ''}">`) +
     field('彈窗內容', `<textarea id="actionModalBody">${action.modalBody || ''}</textarea>`) +
@@ -174,6 +182,8 @@ function renderInspector() {
   set('align', p.align || 'left');
   set('fit', p.fit || 'cover');
   set('actionType', action.type || 'none');
+  set('actionPage', action.pageSlug || '');
+  set('slot', p.slot === 'footer' ? 'footer' : 'header');
   host.querySelectorAll('input,textarea,select').forEach((el) => {
     if (el.id === 'title' || el.id === 'bg') return;
     el.addEventListener('change', () => {
@@ -184,8 +194,9 @@ function renderInspector() {
       else if (el.id === 'backgroundColor' || el.id === 'color') block.style[el.id] = el.value;
       else if (el.id === 'fontSize') block.props.fontSize = Number(el.value);
       else if (el.id.startsWith('action')) {
-        const map = { actionHref: 'href', actionTarget: 'targetId', actionModalTitle: 'modalTitle', actionModalBody: 'modalBody', actionProduct: 'productId', actionType: 'type' };
+        const map = { actionHref: 'href', actionTarget: 'targetId', actionModalTitle: 'modalTitle', actionModalBody: 'modalBody', actionProduct: 'productId', actionType: 'type', actionPage: 'pageSlug' };
         block.action[map[el.id]] = el.value;
+        if (el.id === 'actionPage' && el.value) block.action.type = 'page';
       } else block.props[el.id] = el.value;
       renderAll();
     });
@@ -471,19 +482,80 @@ document.getElementById('export').onclick = () => {
   a.download = (meta.slug || 'storefront') + '.json';
   a.click();
 };
-async function persist(publish) {
+async function persist(publish, silent) {
   const msg = document.getElementById('msg');
-  msg.textContent = publish ? '發布中…' : '儲存中…';
+  if (!silent) msg.textContent = publish ? '發布中…' : '儲存中…';
   try {
-    const data = await api('/api/shop/canvas', { method: 'POST', body: JSON.stringify({ ...meta, draft: page, publish }) });
+    const data = await api('/api/shop/canvas', { method: 'POST', body: JSON.stringify({ ...meta, isHome: meta.slug === 'site-chrome' ? false : !!meta.isHome, draft: page, publish }) });
     meta = { id: data.page.id, slug: data.page.slug, isHome: data.page.isHome };
     page = data.page.draft;
-    msg.textContent = publish ? '已發布' : '草稿已儲存';
+    if (!silent) msg.textContent = publish ? '已發布' : '草稿已儲存';
+    else msg.textContent = '已自動儲存';
     renderAll();
   } catch (err) { msg.textContent = err.message; }
 }
+async function loadSlug(slug) {
+  const data = await api('/api/shop/canvas?slug=' + encodeURIComponent(slug || 'home'));
+  if (!data.page) return;
+  meta = { id: data.page.id, slug: data.page.slug, isHome: data.page.isHome };
+  page = data.page.draft || ShopModel.blankPage();
+  undo = [];
+  redo = [];
+  const live = document.getElementById('live');
+  const draftLink = document.getElementById('draft-link');
+  const q = meta.slug && meta.slug !== 'home' ? '?page=' + encodeURIComponent(meta.slug) : '';
+  live.href = '/shop.html' + q;
+  draftLink.href = '/shop.html' + (q ? q + '&draft=1' : '?draft=1');
+  const select = document.getElementById('pages');
+  if (select) select.value = meta.slug;
+  renderAll();
+}
+async function refreshPages() {
+  const data = await api('/api/shop/pages');
+  pageChoices = (data.pages || []).filter((item) => item.slug && item.slug !== 'site-chrome');
+  const select = document.getElementById('pages');
+  select.innerHTML = pageChoices.map((item) => `<option value="${item.slug}">${item.title}</option>`).join('');
+}
 document.getElementById('save').onclick = () => persist(false);
 document.getElementById('publish').onclick = () => persist(true);
+document.getElementById('to-phone').onclick = () => {
+  snapshot();
+  page.blocks.forEach((block) => {
+    const desk = block.desktop;
+    block.mobile = {
+      x: Math.max(0, Math.round(desk.x * 375 / 1200)),
+      y: desk.y,
+      width: Math.max(24, Math.round(desk.width * 375 / 1200)),
+      height: desk.height,
+    };
+  });
+  viewport = 'mobile';
+  renderAll();
+};
+document.getElementById('pages').onchange = async (ev) => {
+  await persist(false, true);
+  await loadSlug(ev.target.value);
+};
+document.getElementById('new-page').onclick = async () => {
+  const title = window.prompt('新頁面名稱');
+  if (!title) return;
+  const slug = window.prompt('網址代稱（小寫英文）', 'page');
+  if (!slug) return;
+  ready = false;
+  const data = await api('/api/shop/canvas', { method: 'POST', body: JSON.stringify({ id: 'page_' + Date.now().toString(36), slug, isHome: false, draft: { title, blocks: [] } }) });
+  ready = true;
+  await refreshPages();
+  await loadSlug(data.page.slug);
+};
+document.getElementById('chrome').onclick = async () => {
+  await persist(false, true);
+  const existing = await api('/api/shop/canvas?slug=site-chrome');
+  if (!existing.page) {
+    await api('/api/shop/canvas', { method: 'POST', body: JSON.stringify({ id: 'page_site_chrome', slug: 'site-chrome', isHome: false, draft: { title: '頁首頁尾', blocks: [] } }) });
+  }
+  await loadSlug('site-chrome');
+  document.getElementById('msg').textContent = '正在編輯共用頁首與頁尾。模塊可在右側選頁首或頁尾。發布後才會出現在店面。';
+};
 window.addEventListener('keydown', (ev) => {
   const tag = document.activeElement?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -508,11 +580,9 @@ window.addEventListener('keydown', (ev) => {
 });
 (async function init() {
   try {
-    const data = await api('/api/shop/canvas?slug=home');
-    if (data.page) {
-      meta = { id: data.page.id, slug: data.page.slug, isHome: data.page.isHome };
-      page = data.page.draft || ShopModel.blankPage();
-    }
+    await refreshPages();
+    await loadSlug('home');
+    ready = true;
   } catch (err) {
     document.getElementById('msg').textContent = err.message + '。請先登入。';
   }

@@ -254,7 +254,10 @@ function renderPublished(page) {
 (async function init() {
   const params = new URLSearchParams(location.search);
   const slug = params.get('page') || 'home';
-  const pageRes = await fetch('/api/shop/pages/' + encodeURIComponent(slug));
+  const draft = params.get('draft') === '1';
+  const pageRes = await fetch(draft
+    ? '/api/shop/canvas?slug=' + encodeURIComponent(slug)
+    : '/api/shop/pages/' + encodeURIComponent(slug), { credentials: 'include' });
   const catalogRes = await fetch('/api/shop/catalog');
   const catalog = await catalogRes.json();
   if (!catalogRes.ok) throw new Error(catalog.error || '讀取商品失敗');
@@ -262,7 +265,7 @@ function renderPublished(page) {
   state.freeShippingFrom = Number(catalog.freeShippingFrom) || 300;
   if (pageRes.ok) {
     const data = await pageRes.json();
-    const canvas = data.page?.canvas;
+    const canvas = draft ? data.page?.draft : data.page?.canvas;
     if (canvas && Array.isArray(canvas.blocks) && canvas.blocks.length && window.ShopCanvas) {
       document.querySelector('header h1').textContent = canvas.title || '網購';
       document.getElementById('cats').style.display = 'none';
@@ -284,18 +287,84 @@ function renderPublished(page) {
           document.getElementById('mask').classList.add('open');
         };
       }
-      function showBoard() {
-        const board = document.getElementById('board');
-        const mode = window.innerWidth < 760 ? 'mobile' : 'desktop';
-        ShopCanvas.render(board, canvas, mode, { mode: 'live' });
+      function productBySku(sku) {
+        const key = String(sku || '').toLowerCase();
+        if (!key) return null;
+        return state.products.find((item) => String(item.sku || '').toLowerCase() === key);
+      }
+      function hydrateCards(root) {
+        root.querySelectorAll('[data-sku]').forEach((el) => {
+          const hit = productBySku(el.dataset.sku);
+          if (!hit) return;
+          const img = el.querySelector('img');
+          if (img && hit.imageUrl) img.src = hit.imageUrl;
+          const nodes = el.querySelectorAll('div');
+          if (nodes[0]) nodes[0].textContent = hit.name || '';
+          if (nodes[1]) nodes[1].textContent = 'HK$' + Number(hit.price).toFixed(2);
+        });
+      }
+      function scaleBoard(board, mode) {
         const design = mode === 'mobile' ? 375 : 1200;
         const scale = document.documentElement.clientWidth / design;
         board.style.transformOrigin = 'top left';
         board.style.transform = 'scale(' + scale + ')';
         board.style.margin = '0';
+        board.style.height = Math.round(900 * scale) + 'px';
+      }
+      function showBoard() {
+        const mode = window.innerWidth < 760 ? 'mobile' : 'desktop';
+        const board = document.getElementById('board');
+        ShopCanvas.render(board, canvas, mode, { mode: 'live' });
+        hydrateCards(board);
+        scaleBoard(board, mode);
+        ['chrome-head', 'chrome-foot'].forEach((id) => {
+          const node = document.getElementById(id);
+          if (node && node.dataset.ready === '1') {
+            ShopCanvas.render(node, JSON.parse(node.dataset.page), mode, { mode: 'live' });
+            scaleBoard(node, mode);
+          }
+        });
       }
       showBoard();
       window.addEventListener('resize', showBoard);
+      window.addEventListener('shop:search', (ev) => {
+        state.q = ev.detail?.q || '';
+        const board = document.getElementById('board');
+        const rows = filtered();
+        const box = document.createElement('div');
+        box.className = 'grid';
+        box.style.padding = '16px';
+        box.innerHTML = rows.map((p) => `
+          <article class="card">
+            <div class="ph">${p.imageUrl ? `<img alt="" src="${p.imageUrl}">` : '無圖'}</div>
+            <div class="body"><div class="name">${p.name}</div><div class="price">HK$${Number(p.price).toFixed(2)}</div>
+            <button class="add" type="button" data-id="${p.id}" ${p.stock < 1 ? 'disabled' : ''}>加入購物車</button></div>
+          </article>`).join('') || '<p class="empty">沒有符合的商品。</p>';
+        board.replaceWith(box);
+        box.id = 'board';
+      });
+      if (slug !== 'site-chrome') {
+        const chromeRes = await fetch('/api/shop/pages/site-chrome');
+        if (chromeRes.ok) {
+          const chrome = (await chromeRes.json()).page?.canvas;
+          if (chrome && Array.isArray(chrome.blocks) && chrome.blocks.length) {
+            const head = { ...chrome, blocks: chrome.blocks.filter((b) => b.props?.slot !== 'footer') };
+            const foot = { ...chrome, blocks: chrome.blocks.filter((b) => b.props?.slot === 'footer') };
+            const grid = document.getElementById('grid');
+            const top = document.createElement('div');
+            top.id = 'chrome-head';
+            top.dataset.ready = '1';
+            top.dataset.page = JSON.stringify(head);
+            const bottom = document.createElement('div');
+            bottom.id = 'chrome-foot';
+            bottom.dataset.ready = '1';
+            bottom.dataset.page = JSON.stringify(foot);
+            grid.prepend(top);
+            grid.append(bottom);
+            showBoard();
+          }
+        }
+      }
       return;
     }
   }

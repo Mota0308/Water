@@ -32,6 +32,10 @@
         location.href = action.href;
         return;
       }
+      if (kind === 'page' && action.pageSlug) {
+        location.href = '/shop.html?page=' + encodeURIComponent(action.pageSlug);
+        return;
+      }
       if (kind === 'scrollTo' && action.targetId) {
         const target = document.querySelector('[data-block="' + action.targetId + '"]');
         if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });

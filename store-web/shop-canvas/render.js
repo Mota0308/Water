@@ -43,6 +43,7 @@
       el.style.textDecoration = 'none';
       el.style.fontWeight = '650';
     } else if (block.type === 'productCard') {
+      el.dataset.sku = p.sku || '';
       el.innerHTML = '';
       if (p.src) {
         const img = document.createElement('img');
@@ -62,10 +63,20 @@
     } else if (block.type === 'search') {
       el.style.border = '1px solid #d5deea';
       el.style.display = block.visible === false ? 'none' : 'grid';
-      el.style.placeItems = 'center start';
-      el.style.padding = '0 14px';
-      el.textContent = p.label || '搜尋商品';
-      el.style.color = '#5c6b80';
+      el.style.placeItems = 'center';
+      el.style.padding = '0 8px';
+      el.style.background = '#fff';
+      const input = document.createElement('input');
+      input.placeholder = p.label || '搜尋商品';
+      input.style.cssText = 'width:100%;border:0;outline:none;background:transparent;font:inherit';
+      if (mode !== 'live') input.readOnly = true;
+      input.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Enter' || mode !== 'live') return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        root.dispatchEvent(new CustomEvent('shop:search', { detail: { q: input.value } }));
+      });
+      el.appendChild(input);
     } else if (block.type === 'module') {
       el.style.border = '1.5px dashed #0f6e56';
       el.style.display = block.visible === false ? 'none' : 'grid';
@@ -86,7 +97,7 @@
       el.appendChild(title);
       el.appendChild(body);
     }
-    if (mode === 'live') {
+    if (mode === 'live' && block.type !== 'search') {
       const action = block.action || { type: p.href ? 'link' : 'none', href: p.href || '' };
       if (action.type && action.type !== 'none') el.style.cursor = 'pointer';
       el.addEventListener('click', (ev) => {
