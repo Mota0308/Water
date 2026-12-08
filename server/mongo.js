@@ -5372,7 +5372,7 @@ function sanitizeCanvasAction(raw = {}, props = {}) {
 }
 
 function sanitizeCanvasBlock(raw, index) {
-  const type = ['text', 'image', 'button', 'productCard', 'card', 'search', 'module'].includes(raw?.type) ? raw.type : 'text';
+  const type = ['text', 'image', 'button', 'productCard', 'card', 'search', 'module', 'carousel'].includes(raw?.type) ? raw.type : 'text';
   const defaults = {
     text: { w: 280, h: 80 },
     image: { w: 320, h: 200 },
@@ -5380,6 +5380,7 @@ function sanitizeCanvasBlock(raw, index) {
     productCard: { w: 260, h: 320 },
     card: { w: 320, h: 220 },
     search: { w: 280, h: 48 },
+    carousel: { w: 640, h: 320 },
     module: { w: 320, h: 180 },
   }[type];
   const fallback = { x: 40, y: 40 + index * 24, width: defaults.w, height: defaults.h };
@@ -5416,6 +5417,13 @@ function sanitizeCanvasBlock(raw, index) {
       showPrice: props.showPrice !== false,
       showCompare: props.showCompare !== false,
       showCart: !!props.showCart,
+      autoplay: props.autoplay !== false,
+      interval: clampNum(props.interval, 2, 20, 4),
+      slides: (Array.isArray(props.slides) ? props.slides : []).slice(0, 8).map((slide) => ({
+        src: cleanShopImage(slide?.src),
+        alt: String(slide?.alt || '').slice(0, 200),
+        href: cleanShopLink(slide?.href),
+      })),
     },
     layout: {
       desktop: { fontSize: clampNum(raw?.layout?.desktop?.fontSize, 12, 96, clampNum(props.fontSize, 12, 96, 18)) },

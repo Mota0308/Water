@@ -187,6 +187,22 @@ function renderInspector() {
       field('適配', `<select id="fit"><option value="cover">填滿</option><option value="contain">完整</option></select>`);
   } else if (block.type === 'button' || block.type === 'search') {
     html += field(block.type === 'search' ? '提示文字' : '按鈕文字', `<input id="label" value="${p.label || ''}">`);
+  } else if (block.type === 'carousel') {
+    if (!Array.isArray(p.slides)) p.slides = [];
+    html += field('自動播放', `<select id="autoplay"><option value="1">開啟</option><option value="0">關閉</option></select>`) +
+      field('間隔秒數', `<input id="interval" type="number" min="2" max="20" value="${p.interval || 4}">`) +
+      `<button type="button" id="add-slide">新增一張</button>` +
+      p.slides.map((slide, index) => `
+        <div class="slide-edit">
+          <label>第 ${index + 1} 張</label>
+          <input data-slide="${index}" data-key="src" placeholder="圖片網址" value="${slide.src || ''}">
+          <button type="button" data-pick-slide="${index}">從圖片庫選擇</button>
+          <input data-slide="${index}" data-key="alt" placeholder="替代文字" value="${slide.alt || ''}">
+          <input data-slide="${index}" data-key="href" placeholder="超連結" value="${slide.href || ''}">
+          <button type="button" data-slide-up="${index}">上移</button>
+          <button type="button" data-slide-del="${index}">刪除</button>
+        </div>`).join('') +
+      `<div id="picker" class="picker"></div>`;
   } else if (block.type === 'productCard') {
     const collections = ['熱銷', '新品', ...categories.filter((name) => name !== '熱銷' && name !== '新品')];
     html += field('綁定模式', `<select id="bindMode"><option value="product">單一商品</option><option value="collection">分類集合</option></select>`) +
@@ -229,6 +245,7 @@ function renderInspector() {
   set('actionType', action.type || 'none');
   set('actionPage', action.pageSlug || '');
   set('slot', p.slot === 'footer' ? 'footer' : 'header');
+  set('autoplay', p.autoplay === false ? '0' : '1');
   host.querySelectorAll('input,textarea,select').forEach((el) => {
     if (el.id === 'title' || el.id === 'bg') return;
     el.addEventListener('change', () => {
@@ -239,6 +256,13 @@ function renderInspector() {
         block.action.href = el.value;
         block.action.type = 'link';
         block.props.href = el.value;
+        renderAll();
+        return;
+      }
+      if (el.dataset.slide != null && el.dataset.key) {
+        snapshot();
+        const slide = block.props.slides[Number(el.dataset.slide)];
+        if (slide) slide[el.dataset.key] = el.value;
         renderAll();
         return;
       }
@@ -255,6 +279,8 @@ function renderInspector() {
         if (viewport === 'desktop') block.props.fontSize = size;
       } else if (el.type === 'checkbox') block.props[el.id] = el.checked;
       else if (el.id === 'padding') block.props.padding = Number(el.value);
+      else if (el.id === 'autoplay') block.props.autoplay = el.value === '1';
+      else if (el.id === 'interval') block.props.interval = Number(el.value);
       else if (el.id.startsWith('action')) {
         const map = { actionHref: 'href', actionTarget: 'targetId', actionModalTitle: 'modalTitle', actionModalBody: 'modalBody', actionProduct: 'productId', actionType: 'type', actionPage: 'pageSlug' };
         block.action[map[el.id]] = el.value;
@@ -264,7 +290,35 @@ function renderInspector() {
     });
   });
   const pick = host.querySelector('#pick');
-  if (pick) pick.onclick = showPicker;
+  if (pick) pick.onclick = () => showPicker();
+  host.querySelectorAll('[data-pick-slide]').forEach((button) => {
+    button.onclick = () => showPicker(Number(button.dataset.pickSlide));
+  });
+  const addSlide = host.querySelector('#add-slide');
+  if (addSlide) addSlide.onclick = () => {
+    snapshot();
+    block.props.slides.push({ src: '', alt: '', href: '' });
+    renderAll();
+  };
+  host.querySelectorAll('[data-slide-del]').forEach((button) => {
+    button.onclick = () => {
+      snapshot();
+      block.props.slides.splice(Number(button.dataset.slideDel), 1);
+      renderAll();
+    };
+  });
+  host.querySelectorAll('[data-slide-up]').forEach((button) => {
+    button.onclick = () => {
+      const index = Number(button.dataset.slideUp);
+      if (index < 1) return;
+      snapshot();
+      const slides = block.props.slides;
+      const current = slides[index];
+      slides[index] = slides[index - 1];
+      slides[index - 1] = current;
+      renderAll();
+    };
+  });
   const fill = host.querySelector('#fillSku');
   if (fill) fill.onclick = fillFromSku;
 }
@@ -274,17 +328,18 @@ function bindPageFields() {
   if (title) title.onchange = () => { snapshot(); page.title = title.value; };
   if (bg) bg.onchange = () => { snapshot(); page.canvas.backgroundColor = bg.value; renderAll(); };
 }
-async function showPicker() {
+async function showPicker(slideIndex) {
   const data = await api('/api/shop/media');
   const box = document.getElementById('picker');
   box.innerHTML = (data.items || []).map((item) => `<img alt="" data-src="${item.url}" src="${item.url}">`).join('') || '<p>圖片庫是空的</p>';
   box.onclick = (ev) => {
     const src = ev.target?.dataset?.src;
     if (!src) return;
-    const block = selectedBlock();
-    if (!block) return;
+    const current = selectedBlock();
+    if (!current) return;
     snapshot();
-    block.props.src = src;
+    if (Number.isInteger(slideIndex) && current.props.slides?.[slideIndex]) current.props.slides[slideIndex].src = src;
+    else current.props.src = src;
     renderAll();
   };
 }

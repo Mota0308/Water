@@ -97,6 +97,53 @@
         root.dispatchEvent(new CustomEvent('shop:search', { detail: { q: input.value } }));
       });
       el.appendChild(input);
+    } else if (block.type === 'carousel') {
+      const slides = (Array.isArray(p.slides) ? p.slides : []).filter((slide) => slide.src);
+      el.style.background = '#e8eef6';
+      el.style.display = block.visible === false ? 'none' : 'grid';
+      el.style.placeItems = 'center';
+      if (!slides.length) {
+        el.textContent = '輪播圖';
+        el.style.color = '#5c6b80';
+      } else {
+        let index = 0;
+        const img = document.createElement('img');
+        img.alt = '';
+        img.style.cssText = 'width:100%;height:100%;object-fit:' + (p.fit || 'cover') + ';display:block';
+        const show = () => {
+          const slide = slides[index];
+          img.src = slide.src;
+          img.alt = slide.alt || '';
+        };
+        show();
+        el.appendChild(img);
+        if (mode === 'live' && slides.length > 1) {
+          const buttonStyle = 'position:absolute;top:50%;transform:translateY(-50%);border:0;background:rgba(255,255,255,.85);border-radius:999px;width:32px;height:32px;cursor:pointer';
+          const prev = document.createElement('button');
+          const next = document.createElement('button');
+          prev.type = 'button';
+          next.type = 'button';
+          prev.textContent = '‹';
+          next.textContent = '›';
+          prev.style.cssText = buttonStyle + ';left:8px';
+          next.style.cssText = buttonStyle + ';right:8px';
+          const go = (step) => { index = (index + step + slides.length) % slides.length; show(); };
+          prev.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); go(-1); });
+          next.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); go(1); });
+          el.appendChild(prev);
+          el.appendChild(next);
+          img.addEventListener('click', (ev) => {
+            const href = slides[index]?.href;
+            if (!href) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            location.href = href;
+          });
+          if (p.autoplay !== false) {
+            setInterval(go, Math.max(2, Number(p.interval) || 4) * 1000, 1);
+          }
+        }
+      }
     } else if (block.type === 'module') {
       el.style.border = '1.5px dashed #0f6e56';
       el.style.display = block.visible === false ? 'none' : 'grid';

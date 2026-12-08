@@ -6,6 +6,7 @@
     productCard: { label: '商品卡片', w: 260, h: 320, props: { name: '商品名稱', price: 'HK$0', src: '', href: '', sku: '', bindMode: 'product', collection: '', compareAt: '', padding: 10, showImage: true, showTitle: true, showPrice: true, showCompare: true, showCart: false } },
     card: { label: '卡片框架', w: 320, h: 220, props: { label: '卡片標題', text: '在這裡寫卡片內容' } },
     search: { label: '搜尋欄', w: 280, h: 48, props: { label: '搜尋商品', href: '' } },
+    carousel: { label: '輪播圖', w: 640, h: 320, props: { slides: [], autoplay: true, interval: 4, fit: 'cover' } },
     module: { label: '空白模塊', w: 320, h: 180, props: { text: '點一下選擇類型' } },
   };
   function blankPage() {
@@ -29,7 +30,7 @@
       visible: true,
       desktop: viewport === 'mobile' ? other : { ...box },
       mobile: viewport === 'mobile' ? { ...box } : other,
-      props: { ...spec.props },
+      props: { ...spec.props, slides: Array.isArray(spec.props.slides) ? [] : undefined },
       action: {
         type: type === 'button' ? 'link' : 'none',
         href: '',
@@ -41,7 +42,7 @@
       style: {
         backgroundColor: type === 'button' ? '#142033' : (type === 'card' || type === 'module' || type === 'search' ? '#ffffff' : 'transparent'),
         color: type === 'button' ? '#ffffff' : '#142033',
-        borderRadius: ['button', 'productCard', 'card', 'search', 'module'].includes(type) ? 12 : 0,
+        borderRadius: ['button', 'productCard', 'card', 'search', 'module', 'carousel'].includes(type) ? 12 : 0,
         opacity: 1,
       },
     };
@@ -67,6 +68,13 @@
     props.fontSize = num(props.fontSize, 18, 12, 96);
     props.padding = num(props.padding, 10, 0, 48);
     props.bindMode = props.bindMode === 'collection' ? 'collection' : 'product';
+    props.autoplay = props.autoplay !== false;
+    props.interval = num(props.interval, 4, 2, 20);
+    props.slides = (Array.isArray(props.slides) ? props.slides : []).slice(0, 8).map((slide) => ({
+      src: String(slide?.src || ''),
+      alt: String(slide?.alt || '').slice(0, 200),
+      href: String(slide?.href || '').slice(0, 500),
+    }));
     ['showImage', 'showTitle', 'showPrice', 'showCompare', 'showCart'].forEach((key) => {
       if (typeof props[key] !== 'boolean') props[key] = made.props[key] !== false;
     });
