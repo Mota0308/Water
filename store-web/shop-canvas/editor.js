@@ -10,6 +10,10 @@ let drag = null;
 let ready = false;
 let saveTimer = null;
 let pageChoices = [];
+function pageHref(slug) {
+  if (!slug || slug === 'home') return '/shop.html';
+  return '/shop.html?page=' + encodeURIComponent(slug);
+}
 let categories = [];
 
 function headers(json) {
@@ -140,6 +144,7 @@ function renderLayers() {
       <button type="button" class="tree-add" data-add-section="1">＋ 區段</button></div>` : '';
     return `<div class="tree-row${item.slug === meta.slug ? ' on' : ''}">
       <button type="button" class="tree-name" data-page="${item.slug}">${open ? '▾' : '▸'} ${item.title}</button>
+      <button type="button" class="tree-link" data-use-link="${pageHref(item.slug)}" title="${pageHref(item.slug)}">連結</button>
       <button type="button" class="tree-x" data-del-page="${item.id}" title="刪除頁面">×</button>
     </div>${sections}`;
   }).join('') || '<p class="tree-empty">還沒有頁面</p>';
@@ -201,6 +206,7 @@ function renderInspector() {
       `<label><input id="showCart" type="checkbox" ${p.showCart ? 'checked' : ''}> 顯示加入購物車</label>`;
   }
   html += field('超連結', `<input id="actionHref" value="${action.href || p.href || ''}">`) +
+    field('填入頁面連結', `<select id="fillHref"><option value="">—</option>${pageChoices.map((item) => `<option value="${pageHref(item.slug)}">${item.title}</option>`).join('')}</select>`) +
     field('點擊行為', `<select id="actionType"><option value="none">無動作</option><option value="link">開啟網址</option><option value="page">開啟站內頁</option><option value="scrollTo">捲動至區塊</option><option value="modal">開啟彈窗</option><option value="addToCart">加入購物車</option></select>`) +
     field('站內頁', `<select id="actionPage"><option value="">—</option>${pageChoices.map((item) => `<option value="${item.slug}">${item.title}</option>`).join('')}</select>`) +
     (meta.slug === 'site-chrome' ? field('位置', `<select id="slot"><option value="header">頁首</option><option value="footer">頁尾</option></select>`) : '') +
@@ -227,6 +233,15 @@ function renderInspector() {
     if (el.id === 'title' || el.id === 'bg') return;
     el.addEventListener('change', () => {
       if (el.id === 'blockType') { convertSelected(el.value); return; }
+      if (el.id === 'fillHref') {
+        if (!el.value) return;
+        snapshot();
+        block.action.href = el.value;
+        block.action.type = 'link';
+        block.props.href = el.value;
+        renderAll();
+        return;
+      }
       if (el.id === 'visible') { snapshot(); block.visible = el.checked; renderAll(); return; }
       if (el.id === 'locked') { snapshot(); block.locked = el.checked; renderAll(); return; }
       snapshot();
@@ -484,6 +499,19 @@ document.body.addEventListener('click', (ev) => {
     renderInspector();
     return;
   }
+  const useLink = ev.target?.dataset?.useLink;
+  if (useLink) {
+    const block = selectedBlock();
+    if (!block) { document.getElementById('msg').textContent = '請先點選模塊，再把頁面連結填入超連結'; return; }
+    snapshot();
+    block.action = block.action || {};
+    block.action.href = useLink;
+    block.action.type = 'link';
+    block.props.href = useLink;
+    document.getElementById('msg').textContent = '已填入 ' + useLink;
+    renderAll();
+    return;
+  }
   const delPage = ev.target?.dataset?.delPage;
   if (delPage) { deletePage(delPage); return; }
   if (ev.target?.dataset?.addSection) {
@@ -677,6 +705,7 @@ document.getElementById('new-page').onclick = async () => {
   ready = true;
   await refreshPages();
   await loadSlug(data.page.slug);
+  document.getElementById('msg').textContent = '頁面連結 ' + pageHref(data.page.slug);
 };
 document.getElementById('add-page').onclick = () => document.getElementById('new-page').click();
 document.getElementById('page-toggle').onclick = () => {
