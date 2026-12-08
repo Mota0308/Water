@@ -111,8 +111,14 @@
   function render(host, page, viewport, options) {
     const width = viewport === 'mobile' ? 375 : 1200;
     host.innerHTML = '';
+    const blocks = page.blocks || [];
+    const bottom = Math.max(900, ...blocks.map((block) => {
+      const box = boxOf(block, viewport);
+      return (box?.y || 0) + (box?.height || 0);
+    }), 0) + 48;
     host.style.width = width + 'px';
-    host.style.minHeight = '900px';
+    host.style.minHeight = bottom + 'px';
+    host.style.height = bottom + 'px';
     host.style.position = 'relative';
     host.style.background = page.canvas?.backgroundColor || '#fff';
     const mode = options?.mode === 'live' ? 'live' : 'edit';

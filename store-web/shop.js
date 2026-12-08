@@ -303,25 +303,30 @@ function renderPublished(page) {
           if (nodes[1]) nodes[1].textContent = 'HK$' + Number(hit.price).toFixed(2);
         });
       }
-      function scaleBoard(board, mode) {
+      function pageBottom(doc, mode) {
+        const boxes = (doc?.blocks || []).map((block) => (mode === 'mobile' ? block.mobile : block.desktop));
+        return Math.max(900, ...boxes.map((box) => (box?.y || 0) + (box?.height || 0)), 0) + 48;
+      }
+      function scaleBoard(board, mode, doc) {
         const design = mode === 'mobile' ? 375 : 1200;
         const scale = document.documentElement.clientWidth / design;
         board.style.transformOrigin = 'top left';
         board.style.transform = 'scale(' + scale + ')';
         board.style.margin = '0';
-        board.style.height = Math.round(900 * scale) + 'px';
+        board.style.height = Math.round(pageBottom(doc, mode) * scale) + 'px';
       }
       function showBoard() {
         const mode = window.innerWidth < 760 ? 'mobile' : 'desktop';
         const board = document.getElementById('board');
         ShopCanvas.render(board, canvas, mode, { mode: 'live' });
         hydrateCards(board);
-        scaleBoard(board, mode);
+        scaleBoard(board, mode, canvas);
         ['chrome-head', 'chrome-foot'].forEach((id) => {
           const node = document.getElementById(id);
           if (node && node.dataset.ready === '1') {
-            ShopCanvas.render(node, JSON.parse(node.dataset.page), mode, { mode: 'live' });
-            scaleBoard(node, mode);
+            const doc = JSON.parse(node.dataset.page);
+            ShopCanvas.render(node, doc, mode, { mode: 'live' });
+            scaleBoard(node, mode, doc);
           }
         });
       }
