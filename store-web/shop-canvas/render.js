@@ -53,7 +53,7 @@
         el.appendChild(img);
       }
       const name = document.createElement('div');
-      name.textContent = p.name || '';
+      name.textContent = (p.category ? p.category + ' · ' : '') + (p.name || '');
       name.style.cssText = 'padding:8px 10px 0;font-weight:700';
       const price = document.createElement('div');
       price.textContent = p.price || '';

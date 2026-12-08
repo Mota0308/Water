@@ -5405,6 +5405,7 @@ function sanitizeCanvasBlock(raw, index) {
       name: String(props.name || '').slice(0, 120),
       price: String(props.price || '').slice(0, 40),
       sku: String(props.sku || '').slice(0, 80),
+      category: String(props.category || '').slice(0, 80),
       slot: props.slot === 'footer' ? 'footer' : 'header',
     },
     action: sanitizeCanvasAction(raw?.action, props),

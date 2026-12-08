@@ -20,8 +20,11 @@ aside { background: #fff; overflow: auto; padding: 12px; }
 .guide-v { width: 1px; top: 0; bottom: 0; }
 .guide-h { height: 1px; left: 0; right: 0; }
 .lib button { display: block; width: 100%; margin: 0 0 8px; text-align: left; }
-.layer { display: flex; gap: 6px; align-items: center; padding: 6px 0; border-bottom: 1px solid #eef2f6; cursor: pointer; }
+.layer { display: flex; gap: 6px; align-items: center; padding: 6px 8px; border-bottom: 1px solid #eef2f6; cursor: pointer; }
 .layer.on { background: #e7f6f1; }
+.page-row { display: block; width: 100%; text-align: left; margin: 0 0 4px; }
+.page-row.on { background: #142033; color: #fff; }
+.modules { margin: 0 0 12px 10px; }
 label { display: block; font-size: 12px; color: #5c6b80; margin: 8px 0 4px; }
 input, textarea, select { width: 100%; border: 1px solid #d5deea; border-radius: 8px; padding: 8px; }
 .picker { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }

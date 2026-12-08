@@ -10,6 +10,7 @@ let drag = null;
 let ready = false;
 let saveTimer = null;
 let pageChoices = [];
+let categories = [];
 
 function headers(json) {
   const h = {};
@@ -116,12 +117,19 @@ function renderAll() {
   if (preview) fitPreview();
 }
 function renderLayers() {
-  document.getElementById('layers').innerHTML = page.blocks.slice().sort((a, b) => b.zIndex - a.zIndex).map((b) => `
-    <div class="layer${b.id === selected ? ' on' : ''}" data-id="${b.id}">
-      <span>${ShopModel.TYPES[b.type]?.label || b.type}</span>
-      <button type="button" data-eye="${b.id}">${b.visible === false ? '顯示' : '隱藏'}</button>
-      <button type="button" data-lock="${b.id}">${b.locked ? '解鎖' : '鎖定'}</button>
-    </div>`).join('');
+  const rows = (pageChoices.length ? pageChoices : [{ slug: meta.slug || 'home', title: page.title || '目前頁面' }]).map((item) => {
+    const open = item.slug === meta.slug;
+    const modules = open ? `<div class="modules"><button type="button" data-add="module">添加模塊</button>${
+      page.blocks.slice().sort((a, b) => b.zIndex - a.zIndex).map((b) => `
+        <div class="layer${b.id === selected ? ' on' : ''}" data-id="${b.id}">
+          <span>${ShopModel.TYPES[b.type]?.label || b.type}${b.props?.category ? ' · ' + b.props.category : ''}</span>
+          <button type="button" data-eye="${b.id}">${b.visible === false ? '顯示' : '隱藏'}</button>
+          <button type="button" data-lock="${b.id}">${b.locked ? '解鎖' : '鎖定'}</button>
+        </div>`).join('')
+    }</div>` : '';
+    return `<button type="button" class="page-row${open ? ' on' : ''}" data-page="${item.slug}">${item.title}</button>${modules}`;
+  }).join('');
+  document.getElementById('layers').innerHTML = rows;
 }
 function field(label, html) { return `<label>${label}</label>${html}`; }
 function renderInspector() {
@@ -139,7 +147,8 @@ function renderInspector() {
   const typeOptions = (block.type === 'module' ? '<option value="module">尚未選擇</option>' : '') +
     Object.entries(ShopModel.TYPES).filter(([type]) => type !== 'module')
       .map(([type, spec]) => `<option value="${type}">${spec.label}</option>`).join('');
-  html += field('類型', `<select id="blockType">${typeOptions}</select>`);
+  html += field('類型', `<select id="blockType">${typeOptions}</select>`) +
+    field('分類', `<select id="category"><option value="">不指定</option>${categories.map((name) => `<option value="${name}">${name}</option>`).join('')}</select>`);
   const action = block.action || (block.action = { type: 'none', href: '', targetId: '', modalTitle: '', modalBody: '', productId: '' });
   html += field('底色', `<input id="backgroundColor" value="${s.backgroundColor || ''}">`) +
     field('字色', `<input id="color" value="${s.color || ''}">`) +
@@ -178,6 +187,7 @@ function renderInspector() {
   bindPageFields();
   const set = (id, value) => { const el = host.querySelector('#' + id); if (el) el.value = value; };
   set('blockType', block.type);
+  set('category', p.category || '');
   set('fontWeight', p.fontWeight || '500');
   set('align', p.align || 'left');
   set('fit', p.fit || 'cover');
@@ -386,6 +396,11 @@ function fitPreview() {
 document.getElementById('library').innerHTML = '<div class="lib">' + Object.entries(ShopModel.TYPES).map(([type, spec]) =>
   `<button type="button" draggable="true" data-add="${type}">${spec.label}</button>`).join('') + '</div>';
 document.body.addEventListener('click', (ev) => {
+  const pageSlug = ev.target?.dataset?.page;
+  if (pageSlug && pageSlug !== meta.slug) {
+    persist(false, true).then(() => loadSlug(pageSlug));
+    return;
+  }
   const addType = ev.target?.dataset?.add;
   if (addType && !ev.target.closest('#canvas')) add(addType);
   const eye = ev.target?.dataset?.eye;
@@ -581,6 +596,8 @@ window.addEventListener('keydown', (ev) => {
 (async function init() {
   try {
     await refreshPages();
+    const catalog = await fetch('/api/shop/catalog').then((res) => res.json());
+    categories = [...new Set((catalog.products || []).map((item) => item.category).filter(Boolean))];
     await loadSlug('home');
     ready = true;
   } catch (err) {
