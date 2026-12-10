@@ -4703,14 +4703,43 @@ function openTransferStockEditModal(productId, size){
     +(p.color?'｜'+escHtml(p.color):'')
     +'<br><span style="color:#78909c;font-size:12px">按門市分類，尺碼由小到大由左至右。數量為整數 ≥ 0，儲存後寫入庫存校正記錄。</span></p>'
     +storeBlocks
+    +'<label>調整原因（必填）</label>'
+    +'<select id="tf-stock-reason" onchange="onTransferStockReasonChange()">'
+    +'<option value="">請選擇</option>'
+    +'<option value="一般校正">一般校正</option>'
+    +'<option value="到貨入庫">到貨入庫</option>'
+    +'<option value="盤點調整">盤點調整</option>'
+    +'</select>'
+    +'<div id="tf-receipt-fields" style="display:none">'
+    +'<p style="font-size:12px;color:#666;margin:8px 0">合格數量會加到所選倉庫的現有庫存。同一採購單與運單不能重複入帳。</p>'
+    +'<label>入庫倉庫</label><select id="tf-receipt-store">'+stores.filter(function(s){ return String(s).indexOf('倉')>=0; }).map(function(s){ return '<option>'+escHtml(s)+'</option>'; }).join('')+'</select>'
+    +'<label>尺碼</label><select id="tf-receipt-size">'+sizes.map(function(sz){ return '<option'+(focusSize&&String(sz)===focusSize?' selected':'')+'>'+escHtml(String(sz))+'</option>'; }).join('')+'</select>'
+    +'<label>採購單號</label><input id="tf-receipt-po" placeholder="例如 PO-2026-1201">'
+    +'<label>運單</label><input id="tf-receipt-wb" placeholder="運單號碼">'
+    +'<label>申報</label><input id="tf-receipt-declared" type="number" min="0" step="1" value="0">'
+    +'<label>實收</label><input id="tf-receipt-received" type="number" min="0" step="1" value="0">'
+    +'<label>合格</label><input id="tf-receipt-good" type="number" min="0" step="1" value="0">'
+    +'<label>隔離</label><input id="tf-receipt-quar" type="number" min="0" step="1" value="0">'
+    +'</div>'
     +'<div class="actions">'
     +'<button type="button" class="btn gray sm" data-action="close-modal">取消</button>'
     +'<button type="button" class="btn green" data-action="submit-transfer-stock" data-pid="'+pidAttr+'">儲存</button>'
     +'</div>'
   , { closeOnBackdrop: false });
 }
+function onTransferStockReasonChange(){
+  const reason = (document.getElementById('tf-stock-reason')||{}).value || '';
+  const box = document.getElementById('tf-receipt-fields');
+  if(box) box.style.display = reason==='到貨入庫' ? '' : 'none';
+}
+function transferStockInt(id){
+  const n = Number((document.getElementById(id)||{}).value);
+  return Number.isFinite(n) && n>=0 && Math.floor(n)===n ? n : null;
+}
 async function submitTransferStockEdit(productId){
   productId = String(productId||'');
+  const reason = ((document.getElementById('tf-stock-reason')||{}).value||'').trim();
+  if(!reason){ alert2('請選擇調整原因。'); return; }
   const bySize = {};
   let ok = true;
   document.querySelectorAll('.tf-stock-qty').forEach(function(inp){
@@ -4723,22 +4752,61 @@ async function submitTransferStockEdit(productId){
     bySize[size][store] = n;
   });
   if(!ok){ alert2('各店庫存須為 ≥ 0 的整數。'); return; }
-  const sizes = Object.keys(bySize);
+  let receipt = null;
+  if(reason==='到貨入庫'){
+    const store = ((document.getElementById('tf-receipt-store')||{}).value||'').trim();
+    const size = ((document.getElementById('tf-receipt-size')||{}).value||'').trim();
+    const poNo = ((document.getElementById('tf-receipt-po')||{}).value||'').trim();
+    const waybill = ((document.getElementById('tf-receipt-wb')||{}).value||'').trim();
+    const declared = transferStockInt('tf-receipt-declared');
+    const received = transferStockInt('tf-receipt-received');
+    const good = transferStockInt('tf-receipt-good');
+    const quarantine = transferStockInt('tf-receipt-quar');
+    if(!store || !size || !poNo || !waybill){ alert2('到貨入庫須填寫倉庫、尺碼、採購單號與運單。'); return; }
+    if(declared==null || received==null || good==null || quarantine==null){ alert2('申報、實收、合格、隔離須為 ≥ 0 的整數。'); return; }
+    if(good + quarantine !== received){ alert2('合格與隔離的合計須等於實收。'); return; }
+    if(!bySize[size]) bySize[size] = {};
+    bySize[size][store] = (Number(bySize[size][store])||0) + good;
+    receipt = { store, size, poNo, waybill, declared, received, good, quarantine };
+  }
+  const sizes = reason==='到貨入庫' ? [receipt.size] : Object.keys(bySize);
   if(!sizes.length){ alert2('沒有可儲存的庫存。'); return; }
   try{
     let changed = 0;
     for(let i=0;i<sizes.length;i++){
       const size = sizes[i];
+      const body = { productId, size, qty: bySize[size], reason: reason==='到貨入庫' ? '到貨入庫' : reason };
+      if(receipt && size===receipt.size){
+        body.poNo = receipt.poNo;
+        body.waybill = receipt.waybill;
+        body.declared = receipt.declared;
+        body.received = receipt.received;
+        body.good = receipt.good;
+        body.quarantine = receipt.quarantine;
+      }
       try{
         await apiFetch('/api/transfer/inventory/qty', {
           method:'PUT',
           headers:{'Content-Type':'application/json'},
-          body: JSON.stringify({ productId, size, qty: bySize[size] })
+          body: JSON.stringify(body)
         });
         changed++;
       }catch(e){
         if(String(e && e.message||e).indexOf('數量沒有變更')>=0) continue;
         throw e;
+      }
+    }
+    let followNote = '';
+    if(receipt && (receipt.received < receipt.declared || receipt.quarantine > 0)){
+      const short = receipt.received < receipt.declared;
+      const broken = receipt.quarantine > 0;
+      const title = short && broken ? '收貨短收及破損' : (broken ? '收貨破損' : '收貨短收');
+      const unit = STORE_UNITS.indexOf(receipt.store)>=0 ? receipt.store : '國內倉';
+      const content = '採購單 '+receipt.poNo+'\n運單 '+receipt.waybill+'\n倉庫 '+receipt.store+'｜尺碼 '+receipt.size
+        +'\n申報 '+receipt.declared+'／實收 '+receipt.received+'／合格 '+receipt.good+'／隔離 '+receipt.quarantine;
+      if(createAdhocWork({ title:title, content:content, dueDate:dailyTodayStr(), priority:'高', units:[unit], system:true }, currentUser)){
+        await notifyAdhocWorkCreated({ title:title, content:content, dueDate:dailyTodayStr(), priority:'高', units:[unit], assigneeIds:[] });
+        followNote = '已在今日工作建立突發，並發送通知。';
       }
     }
     closeModal();
@@ -4747,7 +4815,7 @@ async function submitTransferStockEdit(productId){
     await loadTransferInventory(true);
     if(currentView==='transferStockLog') await loadTransferAdjustments(true).catch(function(){});
     render();
-    alert2(changed ? '已更新庫存。' : '數量沒有變更。');
+    alert2((changed ? '已更新庫存。' : '數量沒有變更。')+(followNote?('\n'+followNote):''));
   }catch(e){
     alert2('更新失敗：'+(e.message||e));
   }
@@ -5434,7 +5502,7 @@ function vTransferStockLog(){
         return '<b>'+escHtml(s)+' '+escHtml(String(b))+'→'+escHtml(String(n))+'</b>';
       }).filter(Boolean).join(' ｜ ') || '—';
       const typ = a.reason || a.type || '庫存校正';
-      const typExtra = a.posOrderNo ? ('｜'+a.posOrderNo) : '';
+      const typExtra = a.poNo ? ('｜'+a.poNo+(a.waybill?'／'+a.waybill:'')) : (a.posOrderNo ? ('｜'+a.posOrderNo) : '');
       return '<tr>'
         +'<td style="white-space:nowrap;font-size:12px">'+escHtml(a.createdAt||'')+'</td>'
         +'<td style="font-size:12px">'+escHtml(typ+typExtra)+'</td>'
@@ -10810,7 +10878,7 @@ function editWorkFields(id,data,user){
 }
 function createAdhocWork(data,user){
   user=user||currentUser;
-  if(!dailyCanCreateAdhoc(user)) return false;
+  if(!data.system && !dailyCanCreateAdhoc(user)) return false;
   var title=(data.title||'').trim();
   var content=data.content||'';
   var dueDate=data.dueDate||dailyTodayStr();
@@ -11442,15 +11510,17 @@ async function dailyUploadDescImagesFromInput(existingKeep){
   }
   return out;
 }
-function dailyCreateAdhoc(){
+function dailyCreateAdhoc(preset){
+  preset = preset || {};
   if(!dailyCanCreateAdhoc(currentUser)) return alert2('只有全職賬號可以建立突發工作。');
   if(!requireCloud('建立突發工作')) return;
   var mine=dailyUserUnits(currentUser);
   var defaultUnits=dailyCanManage(currentUser)||!mine.length?STORE_UNITS.slice():mine.slice();
+  if(preset.units && preset.units.length) defaultUnits = preset.units.slice();
   showModal(
     '<h3>🛠️ 建立突發工作</h3>'+
-    '<label>標題</label><input id="d-title" type="text" placeholder="例如：臨時補貨核對">'+
-    '<label>內容</label><textarea id="d-content" placeholder="工作說明"></textarea>'+
+    '<label>標題</label><input id="d-title" type="text" placeholder="例如：臨時補貨核對" value="'+escHtml(preset.title||'')+'">'+
+    '<label>內容</label><textarea id="d-content" placeholder="'+(preset.contentHint||'工作說明')+'">'+escHtml(preset.content||'')+'</textarea>'+
     dailyDescImagesFieldHtml([])+
     '<label>完成期限</label><input id="d-due" type="date" value="'+dailyTodayStr()+'">'+
     '<label>優先級</label>'+prioritySelectHtml('中')+
@@ -12134,6 +12204,7 @@ function vDailyNew(user){
   return '<div class="card"><h2>➕ 新增突發工作</h2>'+
     '<p style="color:#666;font-size:13px;margin-bottom:10px">可指定多個單位、員工、期限與優先級；建立後即出現在下方清單，並自建立日起出現在對應單位「今日工作」（直至期限／完成）。說明圖會一併帶入信箱通知。</p>'+
     '<button class="btn" onclick="dailyCreateAdhoc()">🛠️ 建立突發工作</button> '+
+    '<button class="btn" onclick="dailyCreateAdhoc({title:\'追交期\',contentHint:\'廠商、原定交期、下次跟進日\'})">📞 追交期</button> '+
     (dailyCanManage(user)?'<button class="btn gray" data-call="goDailyView" data-arg0="recurring">前往恆常任務</button>':'')+'</div>'+
     '<div class="card"><h3>已建立的突發工作（'+list.length+'）</h3>'+rows+'</div>';
 }

@@ -4352,7 +4352,27 @@ export async function setTransferInventoryQuantities(actor, input) {
   }
 
   const changed = TRANSFER_STORES.some((s) => before[s] !== after[s]);
-  if (!changed) throw new Error('數量沒有變更');
+
+  const reason = String(input?.reason || '').trim();
+  const allowedReasons = ['一般校正', '到貨入庫', '盤點調整'];
+  if (!allowedReasons.includes(reason)) throw new Error('請選擇調整原因：一般校正、到貨入庫或盤點調整');
+
+  let receipt = null;
+  if (reason === '到貨入庫') {
+    const poNo = String(input?.poNo || '').trim();
+    const waybill = String(input?.waybill || '').trim();
+    const declared = parseNonNegInt(input?.declared, '申報數量');
+    const received = parseNonNegInt(input?.received, '實收數量');
+    const good = parseNonNegInt(input?.good, '合格數量');
+    const quarantine = parseNonNegInt(input?.quarantine, '隔離數量');
+    if (!poNo || !waybill) throw new Error('到貨入庫須填寫採購單號與運單');
+    if (good + quarantine !== received) throw new Error('合格與隔離的合計須等於實收');
+    const receiptKey = `${uid}|${size}|${poNo}|${waybill}`;
+    const dup = await transferStockAdjustmentsCol().findOne({ receiptKey });
+    if (dup) throw new Error('此採購單與運單已入庫，不能重複入帳');
+    receipt = { poNo, waybill, declared, received, good, quarantine, receiptKey };
+  }
+  if (!changed && !receipt) throw new Error('數量沒有變更');
 
   const now = new Date();
   const time = formatHkDateTime(now);
@@ -4379,6 +4399,8 @@ export async function setTransferInventoryQuantities(actor, input) {
     size,
     before,
     after,
+    reason,
+    ...(receipt || {}),
     createdAt: time,
     createdAtMs: now.getTime(),
     createdBy: String(me.id),
@@ -4393,7 +4415,7 @@ export async function setTransferInventoryQuantities(actor, input) {
     module: 'transfer',
     time,
     action: '庫存校正',
-    detail: `${product.id || uid}｜${size}｜${detailParts.join('、')}`,
+    detail: `${product.id || uid}｜${size}｜${reason}${receipt ? `｜${receipt.poNo}｜${receipt.waybill}` : ''}｜${detailParts.join('、')}`,
     userId: me.id,
     userName: actorName,
     user: actorName,
