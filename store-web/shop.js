@@ -309,11 +309,12 @@ function renderPublished(page) {
       }
       function scaleBoard(board, mode, doc) {
         const design = mode === 'mobile' ? 375 : 1200;
-        const scale = Math.min(1, document.documentElement.clientWidth / design);
-        board.style.transform = '';
-        board.style.zoom = String(scale);
-        board.style.margin = '0 auto';
-        board.style.height = pageBottom(doc, mode) + 'px';
+        const scale = document.documentElement.clientWidth / design;
+        board.style.zoom = '';
+        board.style.transformOrigin = 'top left';
+        board.style.transform = 'scale(' + scale + ')';
+        board.style.margin = '0';
+        board.style.height = Math.round(pageBottom(doc, mode) * scale) + 'px';
       }
       function showBoard() {
         const mode = window.innerWidth < 760 ? 'mobile' : 'desktop';
