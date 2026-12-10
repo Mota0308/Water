@@ -577,7 +577,7 @@ function fitPreview() {
   const canvas = document.getElementById('canvas');
   const stage = document.getElementById('stage');
   if (!preview) { canvas.style.transform = ''; return; }
-  const scale = stage.clientWidth / designWidth();
+  const scale = Math.min(1, stage.clientWidth / designWidth());
   canvas.style.transformOrigin = 'top left';
   canvas.style.transform = 'scale(' + scale + ')';
 }
