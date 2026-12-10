@@ -1,7 +1,7 @@
 (function (root) {
   const TYPES = {
     text: { label: '文字方塊', w: 280, h: 80, props: { text: '文字', fontSize: 24, fontWeight: '500', align: 'left' } },
-    image: { label: '圖片', w: 320, h: 200, props: { src: '', alt: '', fit: 'cover' } },
+    image: { label: '圖片', w: 320, h: 200, props: { src: '', alt: '', fit: 'frame', contentWidth: 320 } },
     button: { label: '按鈕', w: 180, h: 52, props: { label: '按鈕', href: '' } },
     productCard: { label: '商品卡片', w: 260, h: 320, props: { name: '商品名稱', price: 'HK$0', src: '', href: '', sku: '', bindMode: 'product', collection: '', compareAt: '', padding: 10, showImage: true, showTitle: true, showPrice: true, showCompare: true, showCart: false } },
     card: { label: '卡片框架', w: 320, h: 220, props: { label: '卡片標題', text: '在這裡寫卡片內容' } },
@@ -73,6 +73,7 @@
     props.bindMode = props.bindMode === 'collection' ? 'collection' : 'product';
     props.autoplay = props.autoplay !== false;
     props.interval = num(props.interval, 4, 2, 20);
+    props.fit = ['frame', 'cover', 'contain'].includes(props.fit) ? props.fit : 'frame';
     props.slides = (Array.isArray(props.slides) ? props.slides : []).slice(0, 8).map((slide) => ({
       src: String(slide?.src || ''),
       alt: String(slide?.alt || '').slice(0, 200),
@@ -81,6 +82,11 @@
     ['showImage', 'showTitle', 'showPrice', 'showCompare', 'showCart'].forEach((key) => {
       if (typeof props[key] !== 'boolean') props[key] = made.props[key] !== false;
     });
+    const desktopBox = box(raw?.desktop, made.desktop);
+    const mobileBox = box(raw?.mobile, made.mobile);
+    if (type === 'image') {
+      props.contentWidth = num(props.contentWidth, desktopBox.width, 24, 4000);
+    }
     return {
       ...made,
       ...raw,
@@ -90,8 +96,8 @@
       locked: !!raw?.locked,
       visible: raw?.visible !== false,
       parentId: String(raw?.parentId || ''),
-      desktop: box(raw?.desktop, made.desktop),
-      mobile: box(raw?.mobile, made.mobile),
+      desktop: desktopBox,
+      mobile: mobileBox,
       props,
       action: { ...made.action, ...(raw?.action || {}) },
       style: { ...made.style, ...(raw?.style || {}) },

@@ -2,6 +2,19 @@
   function boxOf(block, viewport) {
     return viewport === 'mobile' ? block.mobile : block.desktop;
   }
+  function imageDisplayWidth(props, box) {
+    const w = Number(props?.contentWidth);
+    return w > 0 ? w : Math.max(24, box.width || 320);
+  }
+  function styleImageContent(img, props, box) {
+    const fit = props?.fit || 'frame';
+    if (fit === 'cover' || fit === 'contain') {
+      img.style.cssText = 'width:100%;height:100%;display:block;object-fit:' + fit;
+      return;
+    }
+    const width = imageDisplayWidth(props, box);
+    img.style.cssText = 'width:' + width + 'px;height:auto;max-width:none;display:block;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);';
+  }
   function paintBlock(block, viewport, mode) {
     const box = boxOf(block, viewport);
     const el = document.createElement('div');
@@ -33,7 +46,7 @@
         img.src = p.src;
         img.alt = p.alt || '';
         img.draggable = false;
-        img.style.cssText = 'width:100%;height:100%;display:block;object-fit:' + (p.fit || 'cover');
+        styleImageContent(img, p, box);
         el.appendChild(img);
       }
     } else if (block.type === 'button') {
@@ -109,7 +122,7 @@
         let index = 0;
         const img = document.createElement('img');
         img.alt = '';
-        img.style.cssText = 'width:100%;height:100%;object-fit:' + (p.fit || 'cover') + ';display:block';
+        styleImageContent(img, p, box);
         const show = () => {
           const slide = slides[index];
           img.src = slide.src;
