@@ -189,8 +189,7 @@ function renderInspector() {
     html += field('圖片網址', `<input id="src" value="${p.src || ''}">`) +
       `<button type="button" id="pick">從圖片庫選擇</button><div id="picker" class="picker"></div>` +
       field('替代文字', `<input id="alt" value="${p.alt || ''}">`) +
-      field('適配', `<select id="fit"><option value="frame">內容空間</option><option value="cover">填滿拉伸</option><option value="contain">完整顯示</option></select>`) +
-      field('圖片寬度', `<input id="contentWidth" type="number" min="24" max="4000" value="${p.contentWidth || boxOf(block).width}">`);
+      field('適配', `<select id="fit"><option value="cover">填滿</option><option value="contain">完整</option></select>`);
     if (action.type === 'carousel') {
       if (!Array.isArray(p.slides)) p.slides = [];
       html += field('自動播放', `<select id="autoplay"><option value="1">開啟</option><option value="0">關閉</option></select>`) +
@@ -244,8 +243,7 @@ function renderInspector() {
   const viewSize = block.layout?.[viewport]?.fontSize || p.fontSize || 18;
   set('fontSize', viewSize);
   set('align', p.align || 'left');
-  set('fit', p.fit || 'frame');
-  set('contentWidth', p.contentWidth || boxOf(block).width);
+  set('fit', p.fit === 'contain' ? 'contain' : 'cover');
   set('actionType', action.type || 'none');
   set('actionPage', action.pageSlug || '');
   set('slot', p.slot === 'footer' ? 'footer' : 'header');
@@ -282,13 +280,6 @@ function renderInspector() {
         if (viewport === 'desktop') block.props.fontSize = size;
       } else if (el.type === 'checkbox') block.props[el.id] = el.checked;
       else if (el.id === 'padding') block.props.padding = Number(el.value);
-      else if (el.id === 'contentWidth') block.props.contentWidth = Math.max(24, Number(el.value) || boxOf(block).width);
-      else if (el.id === 'fit') {
-        block.props.fit = el.value;
-        if (el.value === 'frame' && !Number(block.props.contentWidth)) {
-          block.props.contentWidth = boxOf(block).width;
-        }
-      }
       else if (el.id === 'autoplay') block.props.autoplay = el.value === '1';
       else if (el.id === 'interval') block.props.interval = Number(el.value);
       else if (el.id.startsWith('action')) {
@@ -354,10 +345,6 @@ async function showPicker(slideIndex) {
     snapshot();
     if (Number.isInteger(slideIndex) && current.props.slides?.[slideIndex]) current.props.slides[slideIndex].src = src;
     else current.props.src = src;
-    if (current.type === 'image') {
-      current.props.fit = current.props.fit === 'contain' ? 'contain' : 'frame';
-      if (!Number(current.props.contentWidth)) current.props.contentWidth = boxOf(current).width;
-    }
     renderAll();
   };
 }
@@ -449,16 +436,6 @@ function onPointerDown(ev) {
   if (block.locked) return;
   ev.preventDefault();
   const box = boxOf(block);
-  if (handle && block.type === 'image') {
-    if (!Number(block.props.contentWidth)) block.props.contentWidth = box.width;
-    if (block.props.fit === 'cover' || !block.props.fit) {
-      block.props.fit = 'frame';
-      const img = document.querySelector('[data-block="' + block.id + '"] img');
-      if (img) {
-        img.style.cssText = 'width:' + block.props.contentWidth + 'px;height:auto;max-width:none;display:block;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);';
-      }
-    }
-  }
   drag = {
     id,
     mode: handle ? handle.dataset.handle : 'move',
@@ -485,6 +462,42 @@ function onPointerMove(ev) {
     const next = snap({ ...box, x: o.x + dx, y: o.y + dy }, block);
     box.x = next.x;
     box.y = next.y;
+  } else if (block.type === 'image') {
+    const ratio = o.width / Math.max(1, o.height);
+    let w = o.width;
+    let h = o.height;
+    let x = o.x;
+    let y = o.y;
+    if (name === 'e' || name === 'w') {
+      w = Math.max(24, name === 'e' ? o.width + dx : o.width - dx);
+      h = Math.max(24, w / ratio);
+      y = o.y + (o.height - h) / 2;
+      if (name === 'w') x = o.x + o.width - w;
+    } else if (name === 'n' || name === 's') {
+      h = Math.max(24, name === 's' ? o.height + dy : o.height - dy);
+      w = Math.max(24, h * ratio);
+      x = o.x + (o.width - w) / 2;
+      if (name === 'n') y = o.y + o.height - h;
+    } else {
+      const fromW = name.includes('w');
+      const fromN = name.includes('n');
+      const rawW = Math.max(24, fromW ? o.width - dx : o.width + dx);
+      const rawH = Math.max(24, fromN ? o.height - dy : o.height + dy);
+      if (Math.abs(dx) * o.height >= Math.abs(dy) * o.width) {
+        w = rawW;
+        h = Math.max(24, w / ratio);
+      } else {
+        h = rawH;
+        w = Math.max(24, h * ratio);
+      }
+      if (fromW) x = o.x + o.width - w;
+      if (fromN) y = o.y + o.height - h;
+    }
+    const next = snap({ ...box, x, y, width: w, height: h }, block);
+    box.x = next.x;
+    box.y = next.y;
+    box.width = Math.round(w);
+    box.height = Math.round(h);
   } else {
     if (name.includes('e')) box.width = Math.max(24, o.width + dx);
     if (name.includes('s')) box.height = Math.max(24, o.height + dy);
