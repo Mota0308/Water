@@ -5765,10 +5765,11 @@ function vSystemPromotions(){
   const rows = systemPromotionsState.promotions || [];
   const canEdit = !!systemPromotionsState.canEdit;
   const body = !rows.length
-    ? '<tr><td colspan="6" style="color:#888;text-align:center">尚未建立優惠活動。</td></tr>'
+    ? '<tr><td colspan="7" style="color:#888;text-align:center">尚未建立優惠活動。</td></tr>'
     : rows.map(function(p){
       return '<tr>'
         +'<td><b>'+escHtml(p.name||'')+'</b><div style="font-size:11px;color:#78909c">'+escHtml(p.id||'')+'</div></td>'
+        +'<td style="font-size:12px">'+escHtml(promotionConditionLabel(p.condition))+'<br>'+escHtml(promotionTypeLabel(p.type))+'</td>'
         +'<td>'+escHtml((p.startDate||'')+' ~ '+(p.endDate||''))+'</td>'
         +'<td>'+escHtml((p.buyQty||0)+' 件／最少 '+(p.minDistinct||0)+' 款 → $'+(p.fixedTotal!=null?p.fixedTotal:''))+'</td>'
         +'<td>'+escHtml((p.memberLevels||[]).join('、')||'全部等級')+'</td>'
@@ -5781,13 +5782,41 @@ function vSystemPromotions(){
         +'</td></tr>';
     }).join('');
   return '<div class="card"><h2>優惠活動</h2>'
-    +'<p style="font-size:13px;color:#666;line-height:1.6">目前支援 <b>套裝固定價</b>：指定商品池內買滿件數且達到最少不同款數，該組合計改為固定金額。只套用於 POS。</p>'
-    +(canEdit ? '<div class="actions"><button type="button" class="btn" data-call="openPromotionEditor" data-arg0="">新增套裝優惠</button></div>' : '<p style="font-size:13px;color:#666">只有管理員／主管可編輯。</p>')
+    +'<p style="font-size:13px;color:#666;line-height:1.6">編輯時可選優惠條件與類型。目前結帳已支援：<b>商品群組達數量</b>＋<b>套裝固定價</b>。其他組合可先建檔，儲存時會提示尚未支援。</p>'
+    +(canEdit ? '<div class="actions"><button type="button" class="btn" data-call="openPromotionEditor" data-arg0="">新增優惠活動</button></div>' : '<p style="font-size:13px;color:#666">只有管理員／主管可編輯。</p>')
     +(systemPromotionsState.loading ? '<p>載入中…</p>' : '')
     +(systemPromotionsState.error ? '<p style="color:#c00">'+escHtml(systemPromotionsState.error)+'</p>' : '')
     +'</div><div class="card"><div class="table-wrap"><table>'
-    +'<tr><th>名稱</th><th>期間</th><th>套裝條件</th><th>會員</th><th>狀態</th><th></th></tr>'
+    +'<tr><th>名稱</th><th>條件／類型</th><th>期間</th><th>條件設定</th><th>會員</th><th>狀態</th><th></th></tr>'
     +body+'</table></div></div>';
+}
+
+function promotionConditionLabel(v){
+  if(v==='product_group_amount') return '(購物金額優惠) 在商品群組購買達到指定金額';
+  return '(商品優惠) 在商品群組購買達到指定數量';
+}
+function promotionTypeLabel(v){
+  if(v==='deduct_amount') return '(金額) 扣減指定金額';
+  if(v==='percent_discount') return '(金額) 指定百分比折扣';
+  if(v==='gift_product') return '(贈品) 獲贈指定商品';
+  if(v==='per_item_deduct') return '(金額) 每件商品扣減指定金額';
+  return '(捆綁優惠) 以指定金額購買群組商品';
+}
+function syncPromotionDetailFields(){
+  const condition = ((document.getElementById('promo-condition')||{}).value||'product_group_qty');
+  const type = ((document.getElementById('promo-type')||{}).value||'bundle_fixed');
+  const qtyBox = document.getElementById('promo-qty-fields');
+  const amountBox = document.getElementById('promo-amount-fields');
+  const fixedBox = document.getElementById('promo-fixed-fields');
+  const note = document.getElementById('promo-support-note');
+  if(qtyBox) qtyBox.style.display = condition==='product_group_qty' ? '' : 'none';
+  if(amountBox) amountBox.style.display = condition==='product_group_amount' ? '' : 'none';
+  if(fixedBox) fixedBox.style.display = type==='bundle_fixed' ? '' : 'none';
+  if(note){
+    const ok = condition==='product_group_qty' && type==='bundle_fixed';
+    note.style.display = ok ? 'none' : '';
+    note.textContent = ok ? '' : '目前結帳只支援「達到指定數量」＋「以指定金額購買群組商品」。其他組合暫不能儲存。';
+  }
 }
 
 async function openPromotionEditor(id){
@@ -5815,18 +5844,41 @@ async function openPromotionEditor(id){
       +'<input type="checkbox" class="promo-product" value="'+escHtml(pid)+'"'+(picked[pid]?' checked':'')+'> '
       +escHtml(label)+'</label>';
   }).join('') || '<p style="color:#888">尚未載入貨品，請先到貨品調動載入貨品。</p>';
+  const condition = (existing && existing.condition) || 'product_group_qty';
+  const type = (existing && existing.type) || 'bundle_fixed';
   showModal(
-    '<h3>'+(existing?'編輯優惠活動':'新增套裝優惠')+'</h3>'
+    '<h3>'+(existing?'編輯優惠活動':'新增優惠活動')+'</h3>'
     +'<label>名稱</label><input id="promo-name" value="'+escHtml(existing&&existing.name||'')+'">'
     +'<label>開始日期</label><input id="promo-start" type="date" value="'+escHtml(existing&&existing.startDate||'')+'">'
     +'<label>結束日期</label><input id="promo-end" type="date" value="'+escHtml(existing&&existing.endDate||'')+'">'
     +'<label>可與其他優惠同時使用</label><select id="promo-stack"><option value="0"'+(existing&&existing.stackable?'':' selected')+'>否</option><option value="1"'+(existing&&existing.stackable?' selected':'')+'>是</option></select>'
     +'<label>啟用</label><select id="promo-active"><option value="1"'+(existing&&existing.active===false?'':' selected')+'>是</option><option value="0"'+(existing&&existing.active===false?' selected':'')+'>否</option></select>'
     +'<label>適用會員等級</label><div>'+levelChecks+'</div>'
+    +'<hr style="border:none;border-top:1px solid #eceff1;margin:14px 0">'
+    +'<label>優惠條件 *</label><select id="promo-condition" onchange="syncPromotionDetailFields()">'
+    +'<option value="product_group_qty"'+(condition==='product_group_qty'?' selected':'')+'>(商品優惠) 在商品群組購買達到指定數量</option>'
+    +'<option value="product_group_amount"'+(condition==='product_group_amount'?' selected':'')+'>(購物金額優惠) 在商品群組購買達到指定金額</option>'
+    +'</select>'
+    +'<label>優惠類型 *</label><select id="promo-type" onchange="syncPromotionDetailFields()">'
+    +'<option value="deduct_amount"'+(type==='deduct_amount'?' selected':'')+'>(金額) 扣減指定金額</option>'
+    +'<option value="percent_discount"'+(type==='percent_discount'?' selected':'')+'>(金額) 指定百分比折扣</option>'
+    +'<option value="bundle_fixed"'+(type==='bundle_fixed'?' selected':'')+'>(捆綁優惠) 以指定金額購買群組商品</option>'
+    +'<option value="gift_product"'+(type==='gift_product'?' selected':'')+'>(贈品) 獲贈指定商品</option>'
+    +'<option value="per_item_deduct"'+(type==='per_item_deduct'?' selected':'')+'>(金額) 每件商品扣減指定金額</option>'
+    +'</select>'
+    +'<label>優惠條件自動遞增 *</label><select id="promo-auto"><option value="0"'+(existing&&existing.autoIncrement?'':' selected')+'>否</option><option value="1"'+(existing&&existing.autoIncrement?' selected':'')+'>是</option></select>'
+    +'<p id="promo-support-note" style="display:none;font-size:12px;color:#c62828;margin:8px 0 0"></p>'
+    +'<div id="promo-qty-fields">'
     +'<label>購買數量</label><input id="promo-buy-qty" type="number" min="1" step="1" value="'+escHtml(String(existing&&existing.buyQty||3))+'">'
     +'<label>最少購買不同產品數量</label><input id="promo-min-distinct" type="number" min="1" step="1" value="'+escHtml(String(existing&&existing.minDistinct||3))+'">'
-    +'<label>套裝總金額</label><input id="promo-fixed" type="number" min="0" step="0.01" value="'+escHtml(String(existing&&existing.fixedTotal!=null?existing.fixedTotal:350))+'">'
-    +'<label>條件自動遞增</label><select id="promo-auto"><option value="0"'+(existing&&existing.autoIncrement?'':' selected')+'>否</option><option value="1"'+(existing&&existing.autoIncrement?' selected':'')+'>是</option></select>'
+    +'</div>'
+    +'<div id="promo-amount-fields" style="display:none">'
+    +'<label>達到指定金額</label><input id="promo-min-amount" type="number" min="0" step="0.01" value="'+escHtml(String(existing&&existing.minAmount!=null?existing.minAmount:0))+'">'
+    +'</div>'
+    +'<div id="promo-fixed-fields">'
+    +'<label>以此總金額購買（套裝價）</label><input id="promo-fixed" type="number" min="0" step="0.01" value="'+escHtml(String(existing&&existing.fixedTotal!=null?existing.fixedTotal:350))+'">'
+    +'</div>'
+    +'<label>指定商品群組</label><select id="promo-group" disabled><option>商品</option></select>'
     +'<label>指定商品（貨品主檔）</label>'
     +'<input type="text" id="promo-product-kw" placeholder="篩選編號／名稱" oninput="filterPromotionProductList(this.value)">'
     +'<div id="promo-product-list" style="max-height:220px;overflow:auto;border:1px solid #e0e0e0;border-radius:8px;padding:8px;margin-top:6px">'+productChecks+'</div>'
@@ -5836,6 +5888,7 @@ async function openPromotionEditor(id){
     +'</div>',
     { closeOnBackdrop: false }
   );
+  syncPromotionDetailFields();
 }
 
 function filterPromotionProductList(kw){
@@ -5851,9 +5904,12 @@ async function savePromotionEditor(id){
   const name = ((document.getElementById('promo-name')||{}).value||'').trim();
   const startDate = ((document.getElementById('promo-start')||{}).value||'').trim();
   const endDate = ((document.getElementById('promo-end')||{}).value||'').trim();
+  const condition = ((document.getElementById('promo-condition')||{}).value||'').trim();
+  const type = ((document.getElementById('promo-type')||{}).value||'').trim();
   const buyQty = Number((document.getElementById('promo-buy-qty')||{}).value);
   const minDistinct = Number((document.getElementById('promo-min-distinct')||{}).value);
   const fixedTotal = Number((document.getElementById('promo-fixed')||{}).value);
+  const minAmount = Number((document.getElementById('promo-min-amount')||{}).value);
   const memberLevels = [];
   document.querySelectorAll('.promo-level:checked').forEach(function(el){ memberLevels.push(el.value); });
   const productIds = [];
@@ -5862,6 +5918,10 @@ async function savePromotionEditor(id){
     productIds.push(el.value);
     productLabels.push((el.parentNode && el.parentNode.textContent || '').trim());
   });
+  if(condition!=='product_group_qty' || type!=='bundle_fixed'){
+    alert2('目前只支援「在商品群組購買達到指定數量」＋「以指定金額購買群組商品」。');
+    return;
+  }
   const body = {
     name: name,
     startDate: startDate,
@@ -5870,10 +5930,12 @@ async function savePromotionEditor(id){
     active: ((document.getElementById('promo-active')||{}).value)!=='0',
     platforms: ['POS'],
     memberLevels: memberLevels,
-    type: 'bundle_fixed',
+    condition: condition,
+    type: type,
     buyQty: buyQty,
     minDistinct: minDistinct,
     fixedTotal: fixedTotal,
+    minAmount: minAmount,
     autoIncrement: ((document.getElementById('promo-auto')||{}).value)==='1',
     productIds: productIds,
     productLabels: productLabels

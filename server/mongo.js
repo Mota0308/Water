@@ -5085,11 +5085,28 @@ function normalizePromotionInput(input = {}, existing = null) {
   const memberLevels = (Array.isArray(input.memberLevels) ? input.memberLevels : existing?.memberLevels || [])
     .map((lv) => normalizeMemberLevel(lv))
     .filter((lv, i, arr) => MEMBER_LEVEL_IDS.has(lv) && arr.indexOf(lv) === i);
+  const CONDITION_IDS = new Set(['product_group_qty', 'product_group_amount']);
+  const TYPE_IDS = new Set([
+    'deduct_amount',
+    'percent_discount',
+    'bundle_fixed',
+    'gift_product',
+    'per_item_deduct',
+  ]);
+  const condition = String(
+    input.condition != null ? input.condition : existing?.condition || 'product_group_qty'
+  ).trim();
   const type = String(input.type != null ? input.type : existing?.type || 'bundle_fixed').trim();
-  if (type !== 'bundle_fixed') throw new Error('目前只支援套裝固定價（bundle_fixed）');
+  if (!CONDITION_IDS.has(condition)) throw new Error('請選擇優惠條件');
+  if (!TYPE_IDS.has(type)) throw new Error('請選擇優惠類型');
+  // 目前結帳只實作：群組達數量 + 套裝固定價
+  if (condition !== 'product_group_qty' || type !== 'bundle_fixed') {
+    throw new Error('目前只支援「在商品群組購買達到指定數量」＋「以指定金額購買群組商品」');
+  }
   const buyQty = Math.floor(Number(input.buyQty != null ? input.buyQty : existing?.buyQty));
   const minDistinct = Math.floor(Number(input.minDistinct != null ? input.minDistinct : existing?.minDistinct));
   const fixedTotal = Math.round(Number(input.fixedTotal != null ? input.fixedTotal : existing?.fixedTotal) * 100) / 100;
+  const minAmount = Math.round(Number(input.minAmount != null ? input.minAmount : existing?.minAmount || 0) * 100) / 100;
   if (!Number.isInteger(buyQty) || buyQty < 1) throw new Error('購買數量須為 ≥ 1 的整數');
   if (!Number.isInteger(minDistinct) || minDistinct < 1) throw new Error('最少不同產品數量須為 ≥ 1 的整數');
   if (minDistinct > buyQty) throw new Error('最少不同產品數量不可大於購買數量');
@@ -5108,12 +5125,13 @@ function normalizePromotionInput(input = {}, existing = null) {
     memberLevels,
     ...dates,
     active: input.active != null ? !!input.active : existing?.active !== false,
-    type: 'bundle_fixed',
-    condition: 'product_group_qty',
+    condition,
+    type,
     autoIncrement: !!(input.autoIncrement != null ? input.autoIncrement : existing?.autoIncrement),
     buyQty,
     minDistinct,
     fixedTotal,
+    minAmount: Number.isFinite(minAmount) ? minAmount : 0,
     productIds,
     productLabels,
   };
