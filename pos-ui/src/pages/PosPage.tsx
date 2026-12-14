@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils'
 import type { PosCartLine, PosMember, PosProduct, PointsSettings } from '@/lib/types'
 import { PAYMENT_METHODS } from '@/lib/types'
 import { discountInputFromRate, parseDiscountInput, resolveMemberUnitPrice } from '@/lib/pricing'
+import { applyBundleFixedPromotions, type BundlePromotion } from '@/lib/promotions'
 import { MEMBER_LEVELS, birthPayloadFromDate, memberLevelNote } from '@/lib/members'
 import { usePosStore } from '@/store/PosStoreContext'
 
@@ -228,19 +229,24 @@ export function PosPage() {
   const [draftAccess, setDraftAccess] = useState<{ canManage: boolean; me: { id: string; name: string } }>(
     { canManage: false, me: { id: '', name: '' } },
   )
+  const [activePromotions, setActivePromotions] = useState<BundlePromotion[]>([])
 
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const [prods, pts] = await Promise.all([
+      const [prods, pts, promos] = await Promise.all([
         apiJson<{ products: PosProduct[]; stores: string[] }>('/api/pos/products'),
         apiJson<{ settings: PointsSettings }>('/api/pos/points-settings').catch(() => ({
           settings: { pointsPerDollar: 1, redeemEnabled: true },
         })),
+        apiJson<{ promotions: BundlePromotion[] }>('/api/promotions/active?platform=POS').catch(() => ({
+          promotions: [],
+        })),
       ])
       setProducts(prods.products || [])
       if (pts.settings) setPointsSettings(pts.settings)
+      setActivePromotions(promos.promotions || [])
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -395,18 +401,32 @@ export function PosPage() {
     () => cart.reduce((s, l) => s + l.unitPrice * l.qty, 0),
     [cart],
   )
+  const promoQuote = useMemo(() => {
+    const priced = cart.map((l) => {
+      const p = productById.get(l.productId)
+      const unitPrice = resolveMemberUnitPrice(p || { price: l.unitPrice }, salePricing)
+      return {
+        productId: l.productId,
+        transferProductId: String(p?.transferProductId || l.transferProductId || ''),
+        qty: l.qty,
+        unitPrice,
+        lineTotal: Math.round(unitPrice * l.qty * 100) / 100,
+        name: l.name,
+      }
+    })
+    return applyBundleFixedPromotions(priced, {
+      promotions: activePromotions,
+      memberLevel: member?.level || member?.pricing?.level || '',
+      platform: 'POS',
+      hasManualDiscount: !!salePricing?.manualRate,
+    })
+  }, [cart, salePricing, productById, activePromotions, member])
   const memberSubtotal = useMemo(
-    () =>
-      Math.round(
-        cart.reduce((s, l) => {
-          const p = productById.get(l.productId)
-          return s + resolveMemberUnitPrice(p || { price: l.unitPrice }, salePricing) * l.qty
-        }, 0) * 100,
-      ) / 100,
-    [cart, salePricing, productById],
+    () => Math.round(promoQuote.items.reduce((s, l) => s + (Number(l.lineTotal) || 0), 0) * 100) / 100,
+    [promoQuote],
   )
   const roundedSubtotal = Math.round(subtotal)
-  const appliesDiscount = !!salePricing
+  const appliesDiscount = !!salePricing || !!promoQuote.applied
   const memberDue = appliesDiscount ? Math.round(memberSubtotal) : roundedSubtotal
   const memberDiscount = appliesDiscount ? Math.max(0, roundedSubtotal - memberDue) : 0
   const afterMember = appliesDiscount ? memberDue : subtotal
@@ -440,6 +460,7 @@ export function PosPage() {
         ...prev,
         {
           productId: p.id,
+          transferProductId: p.transferProductId,
           name: p.name,
           sku: p.sku,
           size: p.size,
@@ -1136,9 +1157,17 @@ export function PosPage() {
               </span>
               <span className="tabular-nums">-{formatHKDWhole(discountParsed.ok ? memberDiscount : 0)}</span>
             </div>
+            {promoQuote.applied ? (
+              <div className="rounded-md bg-emerald-50 px-2 py-1.5 text-[12px] text-emerald-800">
+                已套用套裝：{String(promoQuote.applied.name || '')}
+                {`｜${Number(promoQuote.applied.buyQty) || ''}件 $${Number(promoQuote.applied.fixedTotal) || ''}`}
+                {Number(promoQuote.applied.sets) > 1 ? ` ×${Number(promoQuote.applied.sets)}` : ''}
+              </div>
+            ) : null}
             <p className="text-[11px] leading-relaxed text-slate-400">
               留空是原價。8 是 8 折，85 是 85 折。
               {member?.pricing?.fold ? ` 會員預設 ${member.pricing.fold}。` : ''}
+              {salePricing?.manualRate ? ' 手動折扣啟用時，不可疊加的套裝優惠不會套用。' : ''}
             </p>
           </div>
           {pointsDiscount > 0 && (

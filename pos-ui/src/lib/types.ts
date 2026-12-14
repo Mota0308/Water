@@ -101,6 +101,7 @@ export interface PosReferredMember {
 
 export interface PosCartLine {
   productId: string
+  transferProductId?: string
   name: string
   sku: string
   size: string

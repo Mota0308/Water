@@ -1519,7 +1519,7 @@ function transferMailboxActionsHtml(item){
   }
   const tidAttr = escHtml(String(item.transferId));
   return wrapStart
-    +'<button type="button" class="btn sm green" data-tid="'+tidAttr+'" data-decision="approve">通過</button>'
+    +'<button type="button" class="btn sm green" data-tid="'+tidAttr+'" data-decision="approve">確認</button>'
     +'<button type="button" class="btn sm red" data-tid="'+tidAttr+'" data-decision="reject">拒絕</button>'
     +jump
     +'</div>';
@@ -1548,7 +1548,7 @@ async function decideTransferFromMailbox(transferId, decision){
     }else{
       refreshMailboxUi();
     }
-    alert2(decision==='approve' ? '已通過，庫存已更新。' : '已拒絕此調動申請。');
+    alert2(decision==='approve' ? '已確認，庫存已更新。' : '已拒絕此調動申請。');
   }catch(e){
     alert2('處理失敗：'+(e.message||e));
     await loadNotifications().catch(function(){});
@@ -2276,7 +2276,9 @@ function vPushDetail(){
       +'<button type="button" class="btn gray sm" data-call="go" data-arg0="pushAll">← 返回通知列表</button>'
       +'<div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">'+noticeCatTag(n)
       +'<span class="tag n-pri-important">重要</span>'
-      +(n.transferResolved?'<span class="tag" style="background:#eceff1;color:#546e7a">已處理</span>':'<span class="tag" style="background:#fff3e0;color:#ef6c00">待審批</span>')
+      +(n.transferResolved
+        ? '<span class="tag" style="background:#eceff1;color:#546e7a">'+(String(n.transferDecision||'').indexOf('拒絕')>=0?'已拒絕':'已確認')+'</span>'
+        : '<span class="tag" style="background:#fff3e0;color:#ef6c00">未確認</span>')
       +'</div>'
       +'<h2 style="font-size:19px;margin-top:8px">'+escHtml(n.title||'貨品調動')+'</h2>'
       +'<div style="margin-top:8px;font-size:13px;color:#777;display:flex;gap:14px;flex-wrap:wrap">'
@@ -5083,7 +5085,7 @@ function vTransferApply(){
         }).join('')
       +'</table></div>';
   return '<div class="card">'
-    +'<h2>申請貨品調動</h2>'
+    +'<h2>貨存調動</h2>'
     +'<p style="font-size:13px;color:#666;margin:0 0 10px;line-height:1.55">先選發起點（調入）與調動點（調出），再點款號加入尺碼數量。一張單可多明細，整單審批。</p>'
     +'<div class="filters" style="align-items:flex-end">'
     +'<label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:#546e7a">發起點（調入）'
@@ -5117,14 +5119,14 @@ function vTransferApply(){
     +'<textarea id="tf-apply-remark" rows="2" placeholder="例：急補、客人訂、活動" onchange="setTransferApplyRemark(this.value)">'+escHtml(st.remark)+'</textarea>'
     +'<div class="actions" style="margin-top:12px">'
     +'<button type="button" class="btn gray sm" data-call="go" data-arg0="transferProducts">取消</button>'
-    +'<button type="button" class="btn green" data-action="submit-transfer-apply-cart"'+(st.cart.length?'':' disabled')+'>申請調動</button>'
+    +'<button type="button" class="btn green" data-action="submit-transfer-apply-cart"'+(st.cart.length?'':' disabled')+'>送出貨存調動</button>'
     +'</div>'
     +'<p style="font-size:12px;color:#666;margin:10px 0 0;line-height:1.5">送出後會通知調動點相關人員信箱審批；通過後立即扣出／調入。不可審批自己的申請。</p>'
     +'</div>';
 }
 function transferStatusLabel(st){
-  if(st==='pending') return '<span class="tf-status-pending">待審批</span>';
-  if(st==='approved') return '<span class="tf-status-approved">已通過</span>';
+  if(st==='pending') return '<span class="tf-status-pending">未確認</span>';
+  if(st==='approved') return '<span class="tf-status-approved">已確認</span>';
   if(st==='rejected') return '<span class="tf-status-rejected">已拒絕</span>';
   return escHtml(st||'—');
 }
@@ -5315,8 +5317,8 @@ function vTransferProducts(){
     +'<h2>🏷️ 貨品</h2>'
     +'<p style="font-size:13px;color:#666;margin:0 0 10px;line-height:1.55">商品主檔與各門市／倉庫庫存同一頁，可用表格或卡片檢視。'
     +(transferProductsViewMode==='grid'
-      ? '卡片展開各門市庫存（尺碼為列、地點為行），可「改庫存」或「申請調動」。'
-      : '點擊列展開庫存（尺碼為列、地點為行），可「改庫存」或「申請調動」。')
+      ? '卡片展開各門市庫存（尺碼為列、地點為行），可「改庫存」或「貨存調動」。'
+      : '點擊列展開庫存（尺碼為列、地點為行），可「改庫存」或「貨存調動」。')
     +'低於安全存量以<span class="inv-low">紅色</span>標示。篩選結果有 <b>'+lowCount+'</b> 款含預警。</p>'
     +'<div class="filters">'
     +'<input type="text" placeholder="搜尋型號／名稱／品牌／顏色／尺碼／SKU" value="'+escHtml(transferInvKw)+'" onchange="setTransferInvKw(this.value)" onkeydown="if(event.key===\'Enter\'){setTransferInvKw(this.value)}">'
@@ -5324,7 +5326,7 @@ function vTransferProducts(){
     +transferProductsViewToggleHtml()
     +'<button type="button" class="btn green sm" data-call="openAddTransferProductModal">＋ 新增產品</button>'
     +'<button type="button" class="btn gray sm" data-call="refreshTransferProducts">重新整理</button>'
-    +'<button type="button" class="btn green sm" data-call="openTransferApplyPage">申請調動</button>'
+    +'<button type="button" class="btn green sm" data-call="openTransferApplyPage">貨存調動</button>'
     +'</div>'
     +'<p style="font-size:12px;color:#888;margin:8px 0 0">共 '+products.length+' 款</p>'
     +'</div>'
@@ -5604,7 +5606,7 @@ async function submitChangePassword(){
   }catch(e){ alert2('更改失敗：'+(e.message||e)); }
 }
 
-var systemSettingsState = { loaded: false, loading: false, holidays: [], shiftPeriods: [], canEdit: false, error: '', today: null };
+var systemSettingsState = { loaded: false, loading: false, holidays: [], shiftPeriods: [], memberDiscounts: null, canEdit: false, error: '', today: null };
 
 async function loadSystemSettings(force){
   if(systemSettingsState.loading) return systemSettingsState;
@@ -5615,6 +5617,7 @@ async function loadSystemSettings(force){
     const res = await apiFetch('/api/system/settings');
     systemSettingsState.holidays = (res && res.settings && res.settings.holidays) || [];
     systemSettingsState.shiftPeriods = (res && res.settings && res.settings.shiftPeriods) || [];
+    systemSettingsState.memberDiscounts = (res && res.settings && res.settings.memberDiscounts) || (res && res.memberDiscounts) || null;
     systemSettingsState.canEdit = !!(res && res.canEdit);
     systemSettingsState.today = (res && res.today) || null;
     systemSettingsState.loaded = true;
@@ -5672,6 +5675,235 @@ function vSystemSettings(){
       : '<p style="color:#888">尚未設定紅日。加入後，該日會按週末／紅日折扣計算。</p>'}
     ${editHtml}
   </div>`;
+}
+
+function discountRateInput(id, label, value){
+  const shown = value==null ? '' : String(Math.round(Number(value)*1000)/10);
+  return '<label style="display:flex;flex-direction:column;gap:4px;font-size:13px">'+escHtml(label)
+    +'<input id="'+id+'" type="number" min="10" max="100" step="0.1" value="'+escHtml(shown)+'" style="width:120px"> <span style="font-size:12px;color:#78909c">填 85 代表 85 折</span></label>';
+}
+function vSystemDiscounts(){
+  if(!currentUser) return '<div class="card"><h2>折扣設置</h2><p>請先登入。</p></div>';
+  if(!systemSettingsState.loaded && !systemSettingsState.loading){
+    loadSystemSettings().then(function(){ if(currentView==='systemDiscounts') render(); });
+  }
+  const d = systemSettingsState.memberDiscounts || { normal:0.95, vip:0.85, coach:0.85, senior:0.75, seniorRed:0.85, birthday:0.75 };
+  const canEdit = !!systemSettingsState.canEdit;
+  return '<div class="card"><h2>折扣設置</h2>'
+    +'<p style="font-size:13px;color:#666;line-height:1.6">按會員類別設定結帳折扣。商品若已填折實價，結帳會取折實價與此折扣中較低的一個。新會員維持原價。</p>'
+    +(canEdit
+      ? '<div style="display:grid;gap:10px;margin-top:12px">'
+        +discountRateInput('disc-normal','普通會員',d.normal)
+        +discountRateInput('disc-vip','尊貴會員',d.vip)
+        +discountRateInput('disc-coach','教練會員',d.coach)
+        +discountRateInput('disc-senior','長者會員（平日）',d.senior)
+        +discountRateInput('disc-senior-red','長者會員（星期六日／紅日）',d.seniorRed)
+        +discountRateInput('disc-birthday','生日優惠',d.birthday)
+        +'<div class="actions"><button type="button" class="btn" data-call="saveMemberDiscounts">儲存折扣</button></div></div>'
+      : '<p>只有管理員／主管可修改折扣。</p>')
+    +'</div>';
+}
+function readDiscountInput(id){
+  const raw = Number((document.getElementById(id)||{}).value);
+  if(!Number.isFinite(raw) || raw<10 || raw>100) return null;
+  return Math.round(raw * 10) / 1000;
+}
+async function saveMemberDiscounts(){
+  if(!systemSettingsState.canEdit){ alert2('只有管理員／主管可修改折扣。'); return; }
+  const memberDiscounts = {
+    normal: readDiscountInput('disc-normal'),
+    vip: readDiscountInput('disc-vip'),
+    coach: readDiscountInput('disc-coach'),
+    senior: readDiscountInput('disc-senior'),
+    seniorRed: readDiscountInput('disc-senior-red'),
+    birthday: readDiscountInput('disc-birthday')
+  };
+  if(Object.keys(memberDiscounts).some(function(k){ return memberDiscounts[k]==null; })){
+    alert2('折扣須介於 10 到 100（10 折到原價）。');
+    return;
+  }
+  try{
+    const data = await apiFetch('/api/system/settings', {
+      method:'PUT',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ memberDiscounts: memberDiscounts })
+    });
+    systemSettingsState.memberDiscounts = (data.settings && data.settings.memberDiscounts) || memberDiscounts;
+    alert2('折扣已更新。');
+    render();
+  }catch(e){
+    alert2('儲存失敗：'+(e.message||e));
+  }
+}
+var systemPromotionsState = { loaded: false, loading: false, promotions: [], canEdit: false, levels: [], error: '' };
+
+async function loadSystemPromotions(force){
+  if(systemPromotionsState.loading) return systemPromotionsState;
+  if(systemPromotionsState.loaded && !force) return systemPromotionsState;
+  systemPromotionsState.loading = true;
+  systemPromotionsState.error = '';
+  try{
+    const res = await apiFetch('/api/promotions');
+    systemPromotionsState.promotions = (res && res.promotions) || [];
+    systemPromotionsState.canEdit = !!(res && res.canEdit);
+    systemPromotionsState.levels = (res && res.levels) || [];
+    systemPromotionsState.loaded = true;
+  }catch(e){
+    systemPromotionsState.error = (e && e.message) || String(e);
+    systemPromotionsState.loaded = true;
+  }finally{
+    systemPromotionsState.loading = false;
+  }
+  return systemPromotionsState;
+}
+
+function vSystemPromotions(){
+  if(!currentUser) return '<div class="card"><h2>優惠活動</h2><p>請先登入。</p></div>';
+  if(!systemPromotionsState.loaded && !systemPromotionsState.loading){
+    loadSystemPromotions().then(function(){ if(currentView==='systemPromotions') render(); });
+  }
+  const rows = systemPromotionsState.promotions || [];
+  const canEdit = !!systemPromotionsState.canEdit;
+  const body = !rows.length
+    ? '<tr><td colspan="6" style="color:#888;text-align:center">尚未建立優惠活動。</td></tr>'
+    : rows.map(function(p){
+      return '<tr>'
+        +'<td><b>'+escHtml(p.name||'')+'</b><div style="font-size:11px;color:#78909c">'+escHtml(p.id||'')+'</div></td>'
+        +'<td>'+escHtml((p.startDate||'')+' ~ '+(p.endDate||''))+'</td>'
+        +'<td>'+escHtml((p.buyQty||0)+' 件／最少 '+(p.minDistinct||0)+' 款 → $'+(p.fixedTotal!=null?p.fixedTotal:''))+'</td>'
+        +'<td>'+escHtml((p.memberLevels||[]).join('、')||'全部等級')+'</td>'
+        +'<td>'+(p.active===false?'<span style="color:#c62828">停用</span>':'<span style="color:#2e7d32">啟用</span>')+'</td>'
+        +'<td style="white-space:nowrap">'
+        +(canEdit
+          ? '<button type="button" class="btn sm gray" data-call="openPromotionEditor" data-arg0="'+escHtml(p.id)+'">編輯</button> '
+            +'<button type="button" class="btn sm red" data-call="deletePromotionRow" data-arg0="'+escHtml(p.id)+'">刪除</button>'
+          : '—')
+        +'</td></tr>';
+    }).join('');
+  return '<div class="card"><h2>優惠活動</h2>'
+    +'<p style="font-size:13px;color:#666;line-height:1.6">目前支援 <b>套裝固定價</b>：指定商品池內買滿件數且達到最少不同款數，該組合計改為固定金額。只套用於 POS。</p>'
+    +(canEdit ? '<div class="actions"><button type="button" class="btn" data-call="openPromotionEditor" data-arg0="">新增套裝優惠</button></div>' : '<p style="font-size:13px;color:#666">只有管理員／主管可編輯。</p>')
+    +(systemPromotionsState.loading ? '<p>載入中…</p>' : '')
+    +(systemPromotionsState.error ? '<p style="color:#c00">'+escHtml(systemPromotionsState.error)+'</p>' : '')
+    +'</div><div class="card"><div class="table-wrap"><table>'
+    +'<tr><th>名稱</th><th>期間</th><th>套裝條件</th><th>會員</th><th>狀態</th><th></th></tr>'
+    +body+'</table></div></div>';
+}
+
+async function openPromotionEditor(id){
+  id = String(id||'');
+  if(!systemPromotionsState.canEdit){ alert2('只有管理員／主管可編輯。'); return; }
+  await loadTransferProducts(false).catch(function(){});
+  const existing = (systemPromotionsState.promotions||[]).find(function(p){ return p.id===id; }) || null;
+  const levels = systemPromotionsState.levels.length
+    ? systemPromotionsState.levels
+    : [{id:'新會員'},{id:'普通會員'},{id:'尊貴會員'},{id:'教練會員'},{id:'長者會員'}];
+  const selected = {};
+  (existing && existing.memberLevels || ['新會員','普通會員','尊貴會員','教練會員']).forEach(function(lv){ selected[lv]=true; });
+  const picked = {};
+  (existing && existing.productIds || []).forEach(function(pid){ picked[pid]=true; });
+  const products = transferProductsCache || [];
+  const levelChecks = levels.map(function(lv){
+    const lid = lv.id || lv;
+    return '<label style="display:inline-flex;gap:6px;align-items:center;margin:0 12px 8px 0">'
+      +'<input type="checkbox" class="promo-level" value="'+escHtml(lid)+'"'+(selected[lid]?' checked':'')+'> '+escHtml(lv.label||lid)+'</label>';
+  }).join('');
+  const productChecks = products.slice(0, 400).map(function(p){
+    const pid = String(p._id || p.id || '');
+    const label = (p.id||pid)+' '+(p.name||'')+(p.color?'｜'+p.color:'');
+    return '<label style="display:block;font-size:12px;margin:0 0 4px">'
+      +'<input type="checkbox" class="promo-product" value="'+escHtml(pid)+'"'+(picked[pid]?' checked':'')+'> '
+      +escHtml(label)+'</label>';
+  }).join('') || '<p style="color:#888">尚未載入貨品，請先到貨品調動載入貨品。</p>';
+  showModal(
+    '<h3>'+(existing?'編輯優惠活動':'新增套裝優惠')+'</h3>'
+    +'<label>名稱</label><input id="promo-name" value="'+escHtml(existing&&existing.name||'')+'">'
+    +'<label>開始日期</label><input id="promo-start" type="date" value="'+escHtml(existing&&existing.startDate||'')+'">'
+    +'<label>結束日期</label><input id="promo-end" type="date" value="'+escHtml(existing&&existing.endDate||'')+'">'
+    +'<label>可與其他優惠同時使用</label><select id="promo-stack"><option value="0"'+(existing&&existing.stackable?'':' selected')+'>否</option><option value="1"'+(existing&&existing.stackable?' selected':'')+'>是</option></select>'
+    +'<label>啟用</label><select id="promo-active"><option value="1"'+(existing&&existing.active===false?'':' selected')+'>是</option><option value="0"'+(existing&&existing.active===false?' selected':'')+'>否</option></select>'
+    +'<label>適用會員等級</label><div>'+levelChecks+'</div>'
+    +'<label>購買數量</label><input id="promo-buy-qty" type="number" min="1" step="1" value="'+escHtml(String(existing&&existing.buyQty||3))+'">'
+    +'<label>最少購買不同產品數量</label><input id="promo-min-distinct" type="number" min="1" step="1" value="'+escHtml(String(existing&&existing.minDistinct||3))+'">'
+    +'<label>套裝總金額</label><input id="promo-fixed" type="number" min="0" step="0.01" value="'+escHtml(String(existing&&existing.fixedTotal!=null?existing.fixedTotal:350))+'">'
+    +'<label>條件自動遞增</label><select id="promo-auto"><option value="0"'+(existing&&existing.autoIncrement?'':' selected')+'>否</option><option value="1"'+(existing&&existing.autoIncrement?' selected':'')+'>是</option></select>'
+    +'<label>指定商品（貨品主檔）</label>'
+    +'<input type="text" id="promo-product-kw" placeholder="篩選編號／名稱" oninput="filterPromotionProductList(this.value)">'
+    +'<div id="promo-product-list" style="max-height:220px;overflow:auto;border:1px solid #e0e0e0;border-radius:8px;padding:8px;margin-top:6px">'+productChecks+'</div>'
+    +'<div class="actions">'
+    +'<button type="button" class="btn gray sm" data-action="close-modal">取消</button>'
+    +'<button type="button" class="btn green" data-call="savePromotionEditor" data-arg0="'+escHtml(id)+'">儲存</button>'
+    +'</div>',
+    { closeOnBackdrop: false }
+  );
+}
+
+function filterPromotionProductList(kw){
+  kw = String(kw||'').trim().toLowerCase();
+  document.querySelectorAll('#promo-product-list label').forEach(function(lab){
+    const t = (lab.textContent||'').toLowerCase();
+    lab.style.display = !kw || t.indexOf(kw)>=0 ? '' : 'none';
+  });
+}
+
+async function savePromotionEditor(id){
+  id = String(id||'');
+  const name = ((document.getElementById('promo-name')||{}).value||'').trim();
+  const startDate = ((document.getElementById('promo-start')||{}).value||'').trim();
+  const endDate = ((document.getElementById('promo-end')||{}).value||'').trim();
+  const buyQty = Number((document.getElementById('promo-buy-qty')||{}).value);
+  const minDistinct = Number((document.getElementById('promo-min-distinct')||{}).value);
+  const fixedTotal = Number((document.getElementById('promo-fixed')||{}).value);
+  const memberLevels = [];
+  document.querySelectorAll('.promo-level:checked').forEach(function(el){ memberLevels.push(el.value); });
+  const productIds = [];
+  const productLabels = [];
+  document.querySelectorAll('.promo-product:checked').forEach(function(el){
+    productIds.push(el.value);
+    productLabels.push((el.parentNode && el.parentNode.textContent || '').trim());
+  });
+  const body = {
+    name: name,
+    startDate: startDate,
+    endDate: endDate,
+    stackable: ((document.getElementById('promo-stack')||{}).value)==='1',
+    active: ((document.getElementById('promo-active')||{}).value)!=='0',
+    platforms: ['POS'],
+    memberLevels: memberLevels,
+    type: 'bundle_fixed',
+    buyQty: buyQty,
+    minDistinct: minDistinct,
+    fixedTotal: fixedTotal,
+    autoIncrement: ((document.getElementById('promo-auto')||{}).value)==='1',
+    productIds: productIds,
+    productLabels: productLabels
+  };
+  try{
+    if(id){
+      await apiFetch('/api/promotions/'+encodeURIComponent(id), { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    }else{
+      await apiFetch('/api/promotions', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    }
+    closeModal();
+    await loadSystemPromotions(true);
+    render();
+    alert2('已儲存優惠活動。');
+  }catch(e){
+    alert2('儲存失敗：'+(e.message||e));
+  }
+}
+
+async function deletePromotionRow(id){
+  id = String(id||'');
+  if(!systemPromotionsState.canEdit) return;
+  if(!confirm('確定刪除此優惠活動？')) return;
+  try{
+    await apiFetch('/api/promotions/'+encodeURIComponent(id), { method:'DELETE' });
+    await loadSystemPromotions(true);
+    render();
+  }catch(e){
+    alert2('刪除失敗：'+(e.message||e));
+  }
 }
 
 function vSystemShiftPeriods(){
@@ -6913,7 +7145,7 @@ function getSidebarItemsForModule(mod){
   if(mod==='pos'){
     return [
       ['posCashier','POS 收銀'],
-      ['posTransactions','交易記錄'],
+      ['posTransactions','銷售訂單'],
       ['posSettlement','每日結算'],
       ['posReport','銷售報表'],
       ['posMembers','會員管理'],
@@ -6970,14 +7202,14 @@ function getSidebarItemsForModule(mod){
   if(mod==='staffDirectory') return [['staffDirectory','員工資料']];
   if(mod==='settings') return [['settings','更改密碼']];
   if(mod==='systemSettings'){
-    const items = [['systemSettings','紅日假期']];
+    const items = [['systemSettings','紅日假期'],['systemDiscounts','折扣設置'],['systemPromotions','優惠活動']];
     if(canEditRoster()) items.push(['systemShiftPeriods','時間段設置']);
     return items;
   }
   if(mod==='transfer'){
     return [
       ['transferProducts','貨品'],
-      ['transferApply','申請調動'],
+      ['transferApply','貨存調動'],
       ['transferHistory','調動記錄'],
       ['transferStockLog','庫存校正記錄'],
       ['transferProductLog','主檔變更記錄']
@@ -7149,6 +7381,8 @@ function render(){
     staffDirectory: vStaffDirectory,
     settings: vPersonalSettings,
     systemSettings: vSystemSettings,
+    systemDiscounts: vSystemDiscounts,
+    systemPromotions: vSystemPromotions,
     systemShiftPeriods: vSystemShiftPeriods,
     transferInventory: vTransferInventory,
     transferApply: vTransferApply,
@@ -7216,7 +7450,7 @@ function go(v){
   if(v==='createStaff'){ currentModule='createStaff'; }
   if(v==='staffDirectory'){ currentModule='staffDirectory'; }
   if(v==='settings'){ currentModule='settings'; }
-  if(v==='systemSettings' || v==='systemShiftPeriods'){ currentModule='systemSettings'; }
+  if(v==='systemSettings' || v==='systemShiftPeriods' || v==='systemDiscounts' || v==='systemPromotions'){ currentModule='systemSettings'; }
   if(v==='transferInventory' || v==='transferApply' || v==='transferHistory' || v==='transferStockLog' || v==='transferProductLog' || v==='transferProducts'){ currentModule='transfer'; }
   if(v==='dailyToday' || v==='dailyProgress' || v==='dailyUnit' || v==='dailyHistory' || v==='dailyRecords' || v==='dailyNew' || v==='dailyRecurring' || v==='dailyOpLogs'){ currentModule='daily'; }
   if(v==='roster'){ currentModule='roster'; }

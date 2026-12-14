@@ -98,6 +98,7 @@ import {
   handleAlipayHkNotify,
   returnPosTransaction,
   exchangePosTransaction,
+  revisePosOrderItems,
   resetPosDemo,
   seedPosSamples,
   listPosDrafts,
@@ -114,6 +115,11 @@ import {
   updatePosPointsSettings,
   getSystemSettings,
   updateSystemSettings,
+  listPromotions,
+  listActivePromotions,
+  createPromotion,
+  updatePromotion,
+  deletePromotion,
   listPosCatalogOptions,
   addPosSellable,
   addPosSellablesBatch,
@@ -1028,6 +1034,15 @@ app.post('/api/pos/transactions/:id/return', requireAuth, async (req, res) => {
   }
 });
 
+app.post('/api/pos/transactions/:id/revise', requireAuth, async (req, res) => {
+  try {
+    const transaction = await revisePosOrderItems(req.user, req.params.id, req.body || {});
+    res.json({ ok: true, transaction });
+  } catch (e) {
+    res.status(400).json({ ok: false, message: e.message || String(e) });
+  }
+});
+
 app.post('/api/pos/transactions/:id/exchange', requireAuth, async (req, res) => {
   try {
     const transaction = await exchangePosTransaction(req.user, req.params.id, req.body || {});
@@ -1161,6 +1176,46 @@ app.get('/api/system/settings', requireAuth, async (req, res) => {
   } catch (e) {
     console.error(e);
     res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
+app.get('/api/promotions', requireAuth, async (req, res) => {
+  try {
+    res.json({ ok: true, ...(await listPromotions(req.user)) });
+  } catch (e) {
+    res.status(400).json({ ok: false, message: e.message || String(e) });
+  }
+});
+
+app.get('/api/promotions/active', requireAuth, async (req, res) => {
+  try {
+    res.json({ ok: true, ...(await listActivePromotions(req.user, { platform: req.query.platform || 'POS' })) });
+  } catch (e) {
+    res.status(400).json({ ok: false, message: e.message || String(e) });
+  }
+});
+
+app.post('/api/promotions', requireAuth, async (req, res) => {
+  try {
+    res.json({ ok: true, ...(await createPromotion(req.user, req.body || {})) });
+  } catch (e) {
+    res.status(400).json({ ok: false, message: e.message || String(e) });
+  }
+});
+
+app.put('/api/promotions/:id', requireAuth, async (req, res) => {
+  try {
+    res.json({ ok: true, ...(await updatePromotion(req.user, req.params.id, req.body || {})) });
+  } catch (e) {
+    res.status(400).json({ ok: false, message: e.message || String(e) });
+  }
+});
+
+app.delete('/api/promotions/:id', requireAuth, async (req, res) => {
+  try {
+    res.json({ ok: true, ...(await deletePromotion(req.user, req.params.id)) });
+  } catch (e) {
+    res.status(400).json({ ok: false, message: e.message || String(e) });
   }
 });
 

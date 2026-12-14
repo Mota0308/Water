@@ -515,9 +515,19 @@ export function MembersPage() {
                   {selectedMember.pricing?.fold ? (
                     <p className="text-xs text-sky-700">今日結帳：{selectedMember.pricing.fold}</p>
                   ) : null}
-                  <p className="text-xs text-slate-600">
-                    介紹人：{selectedReferrerLabel || '無'}
-                  </p>
+                  <div className="rounded-xl bg-white px-3 py-2 text-xs text-slate-600">
+                    <div className="font-medium text-slate-900">會員鏈</div>
+                    <div className="mt-1">
+                      介紹人：
+                      {selectedMember.referrerId ? (
+                        <button type="button" className="text-sky-700 underline" onClick={() => setSelectedId(selectedMember.referrerId || '')}>
+                          {selectedReferrerLabel}
+                        </button>
+                      ) : (
+                        '無'
+                      )}
+                    </div>
+                  </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <label className="text-sm">
                       <span className="text-xs text-slate-500">姓名</span>
@@ -621,8 +631,8 @@ export function MembersPage() {
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <div className="text-sm font-medium text-slate-900">介紹名單</div>
-                      <p className="mt-1 text-xs text-slate-500">被介紹會員結帳後，消費會員與介紹人各獲得實收金額 5% 的積分（四捨五入為整數）。退貨時雙方一併扣回。</p>
+                      <div className="text-sm font-medium text-slate-900">被介紹人</div>
+                      <p className="mt-1 text-xs text-slate-500">被介紹會員結帳後，消費會員與介紹鏈各得積分：直接介紹人實收 5%；再上一層暫亦 5%（之後可改）。退貨時一併扣回。</p>
                     </div>
                     <button
                       type="button"
@@ -633,7 +643,7 @@ export function MembersPage() {
                       }}
                       className={btnClass({ variant: 'outline', size: 'sm' })}
                     >
-                      添加介紹人
+                      添加被介紹人
                     </button>
                   </div>
                   <div className="max-h-56 space-y-2 overflow-y-auto">

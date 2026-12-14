@@ -5,7 +5,7 @@ import { apiJson } from '@/lib/api'
 import { formatDateTime, formatHKD } from '@/lib/format'
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, btnClass, fieldClass } from '@/components/ui'
 import { cn } from '@/lib/utils'
-import { PAYMENT_METHODS, type PosStore, type PosTransaction } from '@/lib/types'
+import { PAYMENT_METHODS, type PosProduct, type PosStore, type PosTransaction, type PosTransactionItem } from '@/lib/types'
 import { usePosStore } from '@/store/PosStoreContext'
 
 const STORES: PosStore[] = ['觀塘', '荔枝角', '灣仔', '屯門', '屯門中轉倉', '觀塘中轉倉', '國內倉(秋冬)', '國內倉(春夏)']
@@ -90,6 +90,11 @@ export function TransactionsPage() {
   const [statusFilter, setStatusFilter] = useState('all')
   const [paymentFilter, setPaymentFilter] = useState('all')
   const [quickDate, setQuickDate] = useState<QuickDate>('all')
+  const [exchangeTx, setExchangeTx] = useState<PosTransaction | null>(null)
+  const [exchangeLines, setExchangeLines] = useState<PosTransactionItem[]>([])
+  const [catalog, setCatalog] = useState<PosProduct[]>([])
+  const [addQuery, setAddQuery] = useState('')
+  const [savingExchange, setSavingExchange] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -147,6 +152,66 @@ export function TransactionsPage() {
     [filtered, paymentFilter, quickDate, statusFilter, storeFilter],
   )
 
+  const openExchange = async (tx: PosTransaction) => {
+    setExchangeTx(tx)
+    setExchangeLines((tx.items || []).map((item) => ({ ...item })))
+    setAddQuery('')
+    if (!catalog.length) {
+      try {
+        const res = await apiJson<{ products: PosProduct[] }>('/api/pos/products')
+        setCatalog(res.products || [])
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e))
+      }
+    }
+  }
+
+  const saveExchange = async () => {
+    if (!exchangeTx) return
+    const original = exchangeTx.items || []
+    const removals: { productId: string; qty: number }[] = []
+    for (const line of original) {
+      const id = String(line.productId || '')
+      const next = exchangeLines.find((item) => String(item.productId) === id)
+      const before = Number(line.qty) || 0
+      const after = next ? Number(next.qty) || 0 : 0
+      if (before > after) removals.push({ productId: id, qty: before - after })
+    }
+    const additions: { productId: string; qty: number }[] = []
+    for (const line of exchangeLines) {
+      const id = String(line.productId || '')
+      const prev = original.find((item) => String(item.productId) === id)
+      const before = prev ? Number(prev.qty) || 0 : 0
+      const after = Number(line.qty) || 0
+      if (after > before) additions.push({ productId: id, qty: after - before })
+    }
+    if (!removals.length && !additions.length) {
+      setExchangeTx(null)
+      return
+    }
+    setSavingExchange(true)
+    try {
+      await apiJson(`/api/pos/transactions/${encodeURIComponent(exchangeTx.id)}/revise`, {
+        method: 'POST',
+        body: JSON.stringify({ removals, additions }),
+      })
+      setExchangeTx(null)
+      await load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSavingExchange(false)
+    }
+  }
+
+  const addChoices = useMemo(() => {
+    const q = addQuery.trim().toLowerCase()
+    if (!q) return []
+    return catalog
+      .filter((product) => [product.name, product.sku, product.size, product.color].filter(Boolean).join(' ').toLowerCase().includes(q))
+      .slice(0, 8)
+  }, [addQuery, catalog])
+
   const statusOptions = useMemo(() => {
     const values = new Map<string, string>()
     for (const tx of txs) {
@@ -160,7 +225,7 @@ export function TransactionsPage() {
     <div className="mx-auto max-w-7xl space-y-5 p-4 lg:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">交易記錄</h1>
+          <h1 className="text-2xl font-bold text-slate-900">銷售訂單</h1>
           <p className="mt-1 text-sm text-slate-500">共 {visibleTransactions.length} 筆交易</p>
         </div>
         <Link to="/pos" className={btnClass({ variant: 'primary' })}>
@@ -261,7 +326,7 @@ export function TransactionsPage() {
                 <th className="px-4 py-3 font-medium whitespace-nowrap">付款方式</th>
                 <th className="px-4 py-3 font-medium whitespace-nowrap text-right">積分</th>
                 <th className="px-4 py-3 font-medium whitespace-nowrap">狀態</th>
-                <th className="px-4 py-3 font-medium whitespace-nowrap text-right">查看</th>
+                <th className="px-4 py-3 font-medium whitespace-nowrap text-right">操作</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -299,11 +364,14 @@ export function TransactionsPage() {
                     <td className="px-4 py-3">
                       <Badge tone={status.tone}>{status.label}</Badge>
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <button type="button" onClick={() => void openExchange(t)} className={btnClass({ variant: 'outline', size: 'sm' })}>
+                        換貨
+                      </button>
                       <button
                         type="button"
                         onClick={() => navigate(`/receipt/${t.id}`)}
-                        className={btnClass({ variant: 'ghost', size: 'icon', className: 'ml-auto rounded-full' })}
+                        className={btnClass({ variant: 'ghost', size: 'icon', className: 'ml-1 rounded-full' })}
                       >
                         <ChevronRight className="size-4" />
                       </button>
@@ -314,7 +382,7 @@ export function TransactionsPage() {
               {!visibleTransactions.length && (
                 <tr>
                   <td colSpan={11} className="px-4 py-12 text-center text-slate-500">
-                    沒有符合條件的交易記錄
+                    沒有符合條件的銷售訂單
                   </td>
                 </tr>
               )}
@@ -326,6 +394,67 @@ export function TransactionsPage() {
         </CardContent>
       </Card>
       )}
+      {exchangeTx ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
+            <h2 className="text-lg font-semibold">換貨｜{exchangeTx.receiptNo || exchangeTx.orderNo}</h2>
+            <p className="mt-1 text-xs text-slate-500">刪除會把數量加回 {exchangeTx.store}，新增會從該店扣庫存。儲存後寫入庫存校正。</p>
+            <div className="mt-4 space-y-2">
+              {exchangeLines.map((line) => (
+                <div key={String(line.productId)} className="flex items-center gap-2 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate">{line.name}</div>
+                    <div className="text-xs text-slate-400">{line.size} · {line.sku}</div>
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    className={fieldClass('w-20')}
+                    value={Number(line.qty) || 0}
+                    onChange={(e) => {
+                      const qty = Math.max(0, Math.floor(Number(e.target.value) || 0))
+                      setExchangeLines((rows) => rows.map((row) => (row.productId === line.productId ? { ...row, qty } : row)))
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className={btnClass({ variant: 'ghost', size: 'sm' })}
+                    onClick={() => setExchangeLines((rows) => rows.filter((row) => row.productId !== line.productId))}
+                  >
+                    刪除
+                  </button>
+                </div>
+              ))}
+            </div>
+            <input value={addQuery} onChange={(e) => setAddQuery(e.target.value)} placeholder="搜尋商品名稱或 SKU 以加入" className={fieldClass('mt-4')} />
+            <div className="mt-2 space-y-1">
+              {addChoices.map((product) => (
+                <button
+                  key={product.id}
+                  type="button"
+                  className="block w-full rounded-lg px-2 py-1 text-left text-sm hover:bg-slate-100"
+                  onClick={() => {
+                    setExchangeLines((rows) => {
+                      const hit = rows.find((row) => row.productId === product.id)
+                      if (hit) return rows.map((row) => (row.productId === product.id ? { ...row, qty: (Number(row.qty) || 0) + 1 } : row))
+                      return [...rows, { productId: product.id, name: product.name, sku: product.sku, size: product.size, qty: 1, unitPrice: product.price }]
+                    })
+                    setAddQuery('')
+                  }}
+                >
+                  {product.name} · {product.size} · {product.sku}
+                </button>
+              ))}
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" className={btnClass({ variant: 'ghost' })} onClick={() => setExchangeTx(null)}>取消</button>
+              <button type="button" className={btnClass({ variant: 'primary' })} disabled={savingExchange} onClick={() => void saveExchange()}>
+                {savingExchange ? '儲存中…' : '儲存並更新庫存'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }

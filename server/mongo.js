@@ -4746,7 +4746,7 @@ export async function decideTransferRequest(actor, transferId, decision, reason)
       detail: `已從 ${order.fromStore} 扣出並加入 ${order.toStore}｜${summary}`,
     });
     await transferOrdersCol().replaceOne({ _id: order._id }, order);
-    await markTransferNotificationsResolved(id, `已通過（${actorName}）`);
+    await markTransferNotificationsResolved(id, `已確認（${actorName}）`);
     await appendModuleLog({
       module: 'transfer',
       time,
@@ -4995,11 +4995,11 @@ export function transferPriceNets(product) {
   const walkIn = firstMoney(product?.priceNetNew, product?.priceNet, list) ?? 0;
   return {
     new: walkIn,
-    normal: firstMoney(product?.priceNetNormal) ?? defaultMemberNet(list || walkIn, 0.95),
-    vip: firstMoney(product?.priceNetVip) ?? defaultMemberNet(list || walkIn, 0.85),
-    coach: firstMoney(product?.priceNetCoach) ?? firstMoney(product?.priceNetVip) ?? defaultMemberNet(list || walkIn, 0.85),
-    senior: firstMoney(product?.priceNetSenior) ?? defaultMemberNet(list || walkIn, 0.75),
-    seniorRed: firstMoney(product?.priceNetSeniorRed) ?? defaultMemberNet(list || walkIn, 0.85),
+    normal: firstMoney(product?.priceNetNormal) ?? defaultMemberNet(list || walkIn, memberDiscountCache.normal),
+    vip: firstMoney(product?.priceNetVip) ?? defaultMemberNet(list || walkIn, memberDiscountCache.vip),
+    coach: firstMoney(product?.priceNetCoach) ?? firstMoney(product?.priceNetVip) ?? defaultMemberNet(list || walkIn, memberDiscountCache.coach),
+    senior: firstMoney(product?.priceNetSenior) ?? defaultMemberNet(list || walkIn, memberDiscountCache.senior),
+    seniorRed: firstMoney(product?.priceNetSeniorRed) ?? defaultMemberNet(list || walkIn, memberDiscountCache.seniorRed),
   };
 }
 
@@ -5043,12 +5043,357 @@ export function resolveMemberUnitPrice(product, pricing) {
   const base = memberRateBase(product, list);
   const rate = Number(pricing?.rate);
   if (base > 0 && rate > 0 && rate < 1) unit = Math.min(unit, defaultMemberNet(base, rate));
-  else if (pricing?.isBirthday && base > 0) unit = Math.min(unit, defaultMemberNet(base, 0.75));
+  else if (pricing?.isBirthday && base > 0) unit = Math.min(unit, defaultMemberNet(base, memberDiscountCache.birthday));
   return Math.round((Number.isFinite(unit) ? unit : 0) * 100) / 100;
 }
 
 function resolveTransferSellPrice(product) {
   return resolveMemberUnitPrice(product, null);
+}
+
+function promotionsCol() {
+  return db.collection('promotions');
+}
+
+function stripPromotion(doc) {
+  if (!doc) return null;
+  const { _id, ...rest } = doc;
+  return rest;
+}
+
+function normalizePromotionDates(startDate, endDate) {
+  const start = String(startDate || '').trim().slice(0, 10);
+  const end = String(endDate || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) {
+    throw new Error('開始／結束日期格式須為 YYYY-MM-DD');
+  }
+  if (end < start) throw new Error('結束日期不可早於開始日期');
+  return { startDate: start, endDate: end };
+}
+
+function normalizePromotionInput(input = {}, existing = null) {
+  const name = String(input.name != null ? input.name : existing?.name || '').trim().slice(0, 120);
+  if (!name) throw new Error('請填寫優惠活動名稱');
+  const dates = normalizePromotionDates(
+    input.startDate != null ? input.startDate : existing?.startDate,
+    input.endDate != null ? input.endDate : existing?.endDate
+  );
+  const platforms = (Array.isArray(input.platforms) ? input.platforms : existing?.platforms || ['POS'])
+    .map((p) => String(p || '').trim())
+    .filter((p) => p === 'POS' || p === '網上商店');
+  if (!platforms.length) throw new Error('請至少選擇一個適用平台');
+  const memberLevels = (Array.isArray(input.memberLevels) ? input.memberLevels : existing?.memberLevels || [])
+    .map((lv) => normalizeMemberLevel(lv))
+    .filter((lv, i, arr) => MEMBER_LEVEL_IDS.has(lv) && arr.indexOf(lv) === i);
+  const type = String(input.type != null ? input.type : existing?.type || 'bundle_fixed').trim();
+  if (type !== 'bundle_fixed') throw new Error('目前只支援套裝固定價（bundle_fixed）');
+  const buyQty = Math.floor(Number(input.buyQty != null ? input.buyQty : existing?.buyQty));
+  const minDistinct = Math.floor(Number(input.minDistinct != null ? input.minDistinct : existing?.minDistinct));
+  const fixedTotal = Math.round(Number(input.fixedTotal != null ? input.fixedTotal : existing?.fixedTotal) * 100) / 100;
+  if (!Number.isInteger(buyQty) || buyQty < 1) throw new Error('購買數量須為 ≥ 1 的整數');
+  if (!Number.isInteger(minDistinct) || minDistinct < 1) throw new Error('最少不同產品數量須為 ≥ 1 的整數');
+  if (minDistinct > buyQty) throw new Error('最少不同產品數量不可大於購買數量');
+  if (!Number.isFinite(fixedTotal) || fixedTotal < 0) throw new Error('套裝總金額無效');
+  const productIds = (Array.isArray(input.productIds) ? input.productIds : existing?.productIds || [])
+    .map((id) => String(id || '').trim())
+    .filter((id, i, arr) => id && arr.indexOf(id) === i);
+  if (!productIds.length) throw new Error('請指定至少一件商品');
+  const productLabels = Array.isArray(input.productLabels)
+    ? input.productLabels.map((x) => String(x || '').trim()).filter(Boolean).slice(0, productIds.length)
+    : existing?.productLabels || [];
+  return {
+    name,
+    stackable: !!(input.stackable != null ? input.stackable : existing?.stackable),
+    platforms,
+    memberLevels,
+    ...dates,
+    active: input.active != null ? !!input.active : existing?.active !== false,
+    type: 'bundle_fixed',
+    condition: 'product_group_qty',
+    autoIncrement: !!(input.autoIncrement != null ? input.autoIncrement : existing?.autoIncrement),
+    buyQty,
+    minDistinct,
+    fixedTotal,
+    productIds,
+    productLabels,
+  };
+}
+
+function promotionActiveOn(promo, ymd) {
+  if (!promo || promo.active === false) return false;
+  const start = String(promo.startDate || '');
+  const end = String(promo.endDate || '');
+  if (!start || !end) return false;
+  return ymd >= start && ymd <= end;
+}
+
+function promotionMatchesMember(promo, memberLevel) {
+  const levels = Array.isArray(promo.memberLevels) ? promo.memberLevels : [];
+  if (!levels.length) return true;
+  const lv = memberLevel ? normalizeMemberLevel(memberLevel) : '';
+  if (!lv) return false;
+  return levels.includes(lv);
+}
+
+function pickBundleUnits(units, buyQty, minDistinct) {
+  if (!units.length || units.length < buyQty) return null;
+  const byProduct = new Map();
+  units.forEach((u) => {
+    const key = String(u.productKey || '');
+    if (!byProduct.has(key)) byProduct.set(key, []);
+    byProduct.get(key).push(u);
+  });
+  if (byProduct.size < minDistinct) return null;
+  const productOrder = [...byProduct.entries()]
+    .map(([key, list]) => ({
+      key,
+      list: list.slice().sort((a, b) => b.unitPrice - a.unitPrice),
+      maxPrice: Math.max(...list.map((x) => x.unitPrice)),
+    }))
+    .sort((a, b) => b.maxPrice - a.maxPrice);
+  const picked = [];
+  const used = new Set();
+  for (let i = 0; i < minDistinct; i++) {
+    const u = productOrder[i].list.find((x) => !used.has(x.uid));
+    if (!u) return null;
+    picked.push(u);
+    used.add(u.uid);
+  }
+  const rest = units.filter((u) => !used.has(u.uid)).sort((a, b) => b.unitPrice - a.unitPrice);
+  while (picked.length < buyQty && rest.length) {
+    const u = rest.shift();
+    picked.push(u);
+    used.add(u.uid);
+  }
+  return picked.length === buyQty ? picked : null;
+}
+
+/** 將套裝固定價套到已算好會員／手動折扣的行項目。 */
+export function applyBundleFixedPromotions(pricedItems, opts = {}) {
+  const items = (pricedItems || []).map((it) => ({ ...it }));
+  const platform = String(opts.platform || 'POS');
+  const ymd = hkDateInfo(opts.at || new Date()).ymd;
+  const memberLevel = opts.memberLevel || '';
+  const hasManualDiscount = !!opts.hasManualDiscount;
+  const promotions = (opts.promotions || [])
+    .filter((p) => p && p.type === 'bundle_fixed')
+    .filter((p) => promotionActiveOn(p, ymd))
+    .filter((p) => (Array.isArray(p.platforms) ? p.platforms : []).includes(platform))
+    .filter((p) => promotionMatchesMember(p, memberLevel))
+    .filter((p) => !(hasManualDiscount && !p.stackable));
+  if (!promotions.length || !items.length) {
+    return { items, applied: null, promotionDiscount: 0 };
+  }
+
+  const candidates = [];
+  for (const promo of promotions) {
+    const pool = new Set((promo.productIds || []).map(String));
+    if (!pool.size) continue;
+    let working = items.map((it) => ({ ...it }));
+    let sets = 0;
+    let totalDiscount = 0;
+    const maxSets = promo.autoIncrement ? 50 : 1;
+    while (sets < maxSets) {
+      const units = [];
+      working.forEach((it, itemIndex) => {
+        const key = String(it.transferProductId || '');
+        if (!pool.has(key)) return;
+        const unitPrice = Number(it.unitPrice) || 0;
+        const qty = Math.max(0, Math.floor(Number(it.qty) || 0));
+        for (let i = 0; i < qty; i++) {
+          units.push({
+            uid: `${itemIndex}:${i}:${sets}`,
+            itemIndex,
+            productKey: key,
+            unitPrice,
+          });
+        }
+      });
+      const picked = pickBundleUnits(units, promo.buyQty, promo.minDistinct);
+      if (!picked) break;
+      const originalSum = picked.reduce((s, u) => s + u.unitPrice, 0);
+      const fixed = Math.round(Number(promo.fixedTotal) * 100) / 100;
+      if (!(originalSum > fixed + 0.009)) break;
+      const discount = Math.round((originalSum - fixed) * 100) / 100;
+      const perItemCount = new Map();
+      picked.forEach((u) => {
+        perItemCount.set(u.itemIndex, (perItemCount.get(u.itemIndex) || 0) + 1);
+      });
+      const weightSum = originalSum || 1;
+      let allocated = 0;
+      const shares = picked.map((u, idx) => {
+        if (idx === picked.length - 1) return Math.round((fixed - allocated) * 100) / 100;
+        const share = Math.round((fixed * (u.unitPrice / weightSum)) * 100) / 100;
+        allocated += share;
+        return share;
+      });
+      const shareByItem = new Map();
+      picked.forEach((u, idx) => {
+        shareByItem.set(u.itemIndex, (shareByItem.get(u.itemIndex) || 0) + shares[idx]);
+      });
+      for (const [itemIndex, count] of perItemCount.entries()) {
+        const it = working[itemIndex];
+        const qty = Math.max(0, Math.floor(Number(it.qty) || 0));
+        const remainQty = qty - count;
+        const oldUnit = Number(it.unitPrice) || 0;
+        const remainTotal = Math.round(oldUnit * remainQty * 100) / 100;
+        const bundlePart = Math.round((shareByItem.get(itemIndex) || 0) * 100) / 100;
+        const lineTotal = Math.round((remainTotal + bundlePart) * 100) / 100;
+        it.lineTotal = lineTotal;
+        it.unitPrice = qty > 0 ? Math.round((lineTotal / qty) * 100) / 100 : 0;
+        it.promotionId = promo.id;
+        it.promotionName = promo.name;
+      }
+      totalDiscount += discount;
+      sets += 1;
+      if (!promo.autoIncrement) break;
+    }
+    if (sets > 0) {
+      candidates.push({
+        promo,
+        items: working,
+        sets,
+        discount: Math.round(totalDiscount * 100) / 100,
+      });
+    }
+  }
+  if (!candidates.length) return { items, applied: null, promotionDiscount: 0 };
+  candidates.sort((a, b) => b.discount - a.discount || String(b.promo.startDate).localeCompare(String(a.promo.startDate)));
+  const best = candidates[0];
+  return {
+    items: best.items,
+    applied: {
+      id: best.promo.id,
+      name: best.promo.name,
+      type: 'bundle_fixed',
+      fixedTotal: best.promo.fixedTotal,
+      buyQty: best.promo.buyQty,
+      minDistinct: best.promo.minDistinct,
+      sets: best.sets,
+      discount: best.discount,
+    },
+    promotionDiscount: best.discount,
+  };
+}
+
+async function listPromotionDocs() {
+  return promotionsCol().find({}).sort({ startDate: -1, name: 1 }).limit(500).toArray();
+}
+
+async function loadActivePromotionsForCheckout(platform = 'POS') {
+  const ymd = hkDateInfo(new Date()).ymd;
+  const docs = await listPromotionDocs();
+  return docs
+    .map(stripPromotion)
+    .filter((p) => promotionActiveOn(p, ymd))
+    .filter((p) => (Array.isArray(p.platforms) ? p.platforms : []).includes(platform));
+}
+
+export async function listPromotions(user) {
+  await connectMongo();
+  const me = publicUser(user);
+  if (!me?.id) throw new Error('未登入');
+  const docs = await listPromotionDocs();
+  return {
+    promotions: docs.map(stripPromotion),
+    canEdit: posCanManageCatalog(me),
+    levels: MEMBER_LEVELS,
+  };
+}
+
+export async function listActivePromotions(user, { platform = 'POS' } = {}) {
+  await connectMongo();
+  const me = publicUser(user);
+  if (!me?.id) throw new Error('未登入');
+  const promotions = await loadActivePromotionsForCheckout(platform);
+  return { promotions };
+}
+
+export async function createPromotion(user, input = {}) {
+  await connectMongo();
+  if (!posCanManageCatalog(user)) throw new Error('只有管理員／主管可管理優惠活動');
+  const me = publicUser(user);
+  const fields = normalizePromotionInput(input);
+  const now = new Date();
+  const time = formatHkDateTime(now);
+  const id = `promo_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
+  const doc = {
+    _id: id,
+    id,
+    ...fields,
+    createdAt: time,
+    createdAtMs: now.getTime(),
+    createdBy: String(me.id),
+    createdByName: me.name || me.login || '',
+    updatedAt: time,
+    updatedAtMs: now.getTime(),
+  };
+  await promotionsCol().insertOne(doc);
+  await appendModuleLog({
+    module: 'settings',
+    time,
+    action: '新增優惠活動',
+    detail: `${fields.name}｜bundle_fixed｜${fields.buyQty}件$${fields.fixedTotal}`,
+    userId: me.id,
+    userName: me.name || me.login,
+    user: me.name || me.login,
+  });
+  return { promotion: stripPromotion(doc) };
+}
+
+export async function updatePromotion(user, id, input = {}) {
+  await connectMongo();
+  if (!posCanManageCatalog(user)) throw new Error('只有管理員／主管可管理優惠活動');
+  const me = publicUser(user);
+  const pid = String(id || '').trim();
+  const existing = await promotionsCol().findOne({ id: pid });
+  if (!existing) throw new Error('找不到優惠活動');
+  const fields = normalizePromotionInput(input, stripPromotion(existing));
+  const now = new Date();
+  const time = formatHkDateTime(now);
+  await promotionsCol().updateOne(
+    { id: pid },
+    {
+      $set: {
+        ...fields,
+        updatedAt: time,
+        updatedAtMs: now.getTime(),
+        updatedBy: String(me.id),
+      },
+    }
+  );
+  await appendModuleLog({
+    module: 'settings',
+    time,
+    action: '更新優惠活動',
+    detail: `${fields.name}｜${fields.active ? '啟用' : '停用'}｜${fields.buyQty}件$${fields.fixedTotal}`,
+    userId: me.id,
+    userName: me.name || me.login,
+    user: me.name || me.login,
+  });
+  const doc = await promotionsCol().findOne({ id: pid });
+  return { promotion: stripPromotion(doc) };
+}
+
+export async function deletePromotion(user, id) {
+  await connectMongo();
+  if (!posCanManageCatalog(user)) throw new Error('只有管理員／主管可管理優惠活動');
+  const me = publicUser(user);
+  const pid = String(id || '').trim();
+  const existing = await promotionsCol().findOne({ id: pid });
+  if (!existing) throw new Error('找不到優惠活動');
+  await promotionsCol().deleteOne({ id: pid });
+  const time = formatHkDateTime();
+  await appendModuleLog({
+    module: 'settings',
+    time,
+    action: '刪除優惠活動',
+    detail: `${existing.name || pid}`,
+    userId: me.id,
+    userName: me.name || me.login,
+    user: me.name || me.login,
+  });
+  return { ok: true };
 }
 
 async function syncPosSellablesForTransferProduct(product) {
@@ -5899,7 +6244,7 @@ async function quotePosCheckout(user, payload = {}) {
     if (p.id) tpMap.set(String(p.id), p);
   });
   let listSubtotal = 0;
-  let memberSubtotal = 0;
+  let priced = [];
   for (const d of lines) {
     const tp = tpMap.get(String(d.sellable.transferProductId || '')) || {};
     const listUnit = transferListPrice(tp) || Number(d.sellable.price) || 0;
@@ -5908,11 +6253,26 @@ async function quotePosCheckout(user, payload = {}) {
       linePricing,
     ) || listUnit;
     listSubtotal += Math.round(listUnit * d.qty * 100) / 100;
-    memberSubtotal += Math.round(unitPrice * d.qty * 100) / 100;
+    priced.push({
+      qty: d.qty,
+      unitPrice,
+      lineTotal: Math.round(unitPrice * d.qty * 100) / 100,
+      transferProductId: d.sellable.transferProductId,
+      productId: d.sellable.id,
+    });
   }
+  const activePromos = await loadActivePromotionsForCheckout('POS');
+  const promoResult = applyBundleFixedPromotions(priced, {
+    promotions: activePromos,
+    memberLevel: memberDoc ? pricing.level : '',
+    platform: 'POS',
+    at: now,
+    hasManualDiscount: !!discountOverride,
+  });
+  const memberSubtotal = promoResult.items.reduce((s, it) => s + (Number(it.lineTotal) || 0), 0);
   const subtotal = Math.round(listSubtotal * 100) / 100;
   const roundedSubtotal = Math.round(subtotal);
-  const usePricedTotal = !!(memberDoc || discountOverride);
+  const usePricedTotal = !!(memberDoc || discountOverride || promoResult.applied);
   const memberDue = usePricedTotal ? Math.round(memberSubtotal) : roundedSubtotal;
   const afterMember = usePricedTotal ? memberDue : subtotal;
   const accountBalance = Number(payload.accountBalance || 0);
@@ -5934,7 +6294,7 @@ async function quotePosCheckout(user, payload = {}) {
   const rawOrderTotal = afterMember + accountBalance - pointsDiscount;
   if (rawOrderTotal < -0.005) throw new Error('訂單總計不可為負');
   const orderTotal = Math.max(0, Math.round(rawOrderTotal));
-  return { orderTotal, store, me };
+  return { orderTotal, store, me, promotion: promoResult.applied };
 }
 
 function publicPosPayment(doc) {
@@ -6245,8 +6605,7 @@ export async function checkoutPos(user, payload = {}, options = {}) {
   });
 
   let listSubtotal = 0;
-  let memberSubtotal = 0;
-  const items = deducted.map((d) => {
+  const pricedItems = deducted.map((d) => {
     const tp = tpMap.get(String(d.sellable.transferProductId || '')) || {};
     const listUnit = transferListPrice(tp) || Number(d.sellable.price) || 0;
     const unitPrice = resolveMemberUnitPrice(
@@ -6256,7 +6615,6 @@ export async function checkoutPos(user, payload = {}, options = {}) {
     const listLine = Math.round(listUnit * d.qty * 100) / 100;
     const lineTotal = Math.round(unitPrice * d.qty * 100) / 100;
     listSubtotal += listLine;
-    memberSubtotal += lineTotal;
     return {
       qty: d.qty,
       name: d.sellable.name,
@@ -6269,9 +6627,19 @@ export async function checkoutPos(user, payload = {}, options = {}) {
       transferProductId: d.sellable.transferProductId,
     };
   });
+  const activePromos = await loadActivePromotionsForCheckout('POS');
+  const promoResult = applyBundleFixedPromotions(pricedItems, {
+    promotions: activePromos,
+    memberLevel: memberDoc ? pricing.level : '',
+    platform: 'POS',
+    at: now,
+    hasManualDiscount: !!discountOverride,
+  });
+  const items = promoResult.items;
+  const memberSubtotal = items.reduce((s, it) => s + (Number(it.lineTotal) || 0), 0);
   const subtotal = Math.round(listSubtotal * 100) / 100;
   const roundedSubtotal = Math.round(subtotal);
-  const usePricedTotal = !!(memberDoc || discountOverride);
+  const usePricedTotal = !!(memberDoc || discountOverride || promoResult.applied);
   const memberDue = usePricedTotal ? Math.round(memberSubtotal) : roundedSubtotal;
   const memberDiscount = usePricedTotal ? Math.max(0, roundedSubtotal - memberDue) : 0;
   const afterMember = usePricedTotal ? memberDue : subtotal;
@@ -6333,6 +6701,10 @@ export async function checkoutPos(user, payload = {}, options = {}) {
     memberDiscountRate: discountOverride ? discountOverride.rate : (memberDoc ? pricing.rate : 1),
     memberDiscountFold: discountOverride ? `${discountOverride.fold}（手動）` : (memberDoc ? pricing.fold : ''),
     memberDiscount,
+    promotionId: promoResult.applied?.id || '',
+    promotionName: promoResult.applied?.name || '',
+    promotionDiscount: promoResult.promotionDiscount || 0,
+    promotion: promoResult.applied || null,
     remark: String(payload.remark || '').trim(),
     paymentMethod,
     paymentMethodName: paymentNames[paymentMethod],
@@ -6655,6 +7027,129 @@ export async function returnPosTransaction(user, txId, payload = {}) {
 
   const updated = await posTransactionsCol().findOne({ id });
   return stripPosTransaction(updated);
+}
+
+export async function revisePosOrderItems(user, txId, payload = {}) {
+  await connectMongo();
+  await ensurePosReady();
+  if (!posCanManageCatalog(user)) throw new Error('只有管理員／主管可換貨');
+  const me = publicUser(user);
+  const id = String(txId || '');
+  const tx = await posTransactionsCol().findOne({ id });
+  if (!tx) throw new Error('找不到訂單');
+  if (!posIsSystemAdmin(me)) {
+    const stores = posUserStores(me);
+    if (stores.length && !stores.includes(tx.store)) throw new Error('無權修改此訂單');
+  }
+  if (tx.status === 'full_return' || tx.status === 'voided' || tx.status === 'cancelled') {
+    throw new Error('此單已結束，無法換貨');
+  }
+  const removals = Array.isArray(payload.removals) ? payload.removals : [];
+  const additions = Array.isArray(payload.additions) ? payload.additions : [];
+  if (!removals.length && !additions.length) throw new Error('請新增或刪除至少一項');
+
+  let items = Array.isArray(tx.items) ? tx.items.map((it) => ({ ...it })) : [];
+  const store = tx.store;
+  const restocked = [];
+  const deducted = [];
+  let delta = 0;
+  try {
+    for (const raw of removals) {
+      const productId = String(raw.productId || '');
+      const qty = Number(raw.qty);
+      if (!productId || !Number.isInteger(qty) || qty <= 0) throw new Error('刪除數量無效');
+      const line = items.find((it) => String(it.productId) === productId);
+      if (!line) throw new Error('找不到要刪除的品項');
+      const remain = (Number(line.qty) || 0) - (Number(line.returnedQty) || 0);
+      if (qty > remain) throw new Error(`${line.name || '商品'} 可刪數量僅餘 ${remain}`);
+      if (!line.transferProductId) throw new Error(`${line.name || '商品'} 缺少庫存對應`);
+      const before = await getInventoryQty(line.transferProductId, line.size, store);
+      await adjustInventoryQty(line.transferProductId, line.size, store, qty);
+      line.qty = (Number(line.qty) || 0) - qty;
+      line.lineTotal = Math.round((Number(line.unitPrice) || 0) * line.qty * 100) / 100;
+      delta -= (Number(line.unitPrice) || 0) * qty;
+      restocked.push({ line, qty, before });
+    }
+    items = items.filter((it) => (Number(it.qty) || 0) > 0);
+    for (const raw of additions) {
+      const sellableId = String(raw.productId || '');
+      const qty = Number(raw.qty);
+      if (!sellableId || !Number.isInteger(qty) || qty <= 0) throw new Error('新增數量無效');
+      const sellable = await posProductsCol().findOne({ id: sellableId, active: { $ne: false } });
+      if (!sellable || !sellable.transferProductId) throw new Error('找不到可加入的商品');
+      const d = await deductTransferStock(sellable.transferProductId, sellable.size, store, qty);
+      const unitPrice = Number(sellable.price) || 0;
+      const existing = items.find((it) => String(it.productId) === sellable.id);
+      if (existing) {
+        existing.qty = (Number(existing.qty) || 0) + qty;
+        existing.lineTotal = Math.round((Number(existing.unitPrice) || unitPrice) * existing.qty * 100) / 100;
+      } else {
+        items.push({
+          productId: sellable.id,
+          transferProductId: sellable.transferProductId,
+          name: sellable.name || '',
+          sku: sellable.sku || '',
+          size: sellable.size || '',
+          qty,
+          returnedQty: 0,
+          unitPrice,
+          lineTotal: Math.round(unitPrice * qty * 100) / 100,
+        });
+      }
+      delta += unitPrice * qty;
+      deducted.push({ sellable, qty, before: d.before });
+    }
+    if (!items.length) throw new Error('訂單至少要保留一項。若要整單取消，請使用退貨。');
+  } catch (e) {
+    for (const d of deducted) {
+      try { await adjustInventoryQty(d.sellable.transferProductId, d.sellable.size, store, d.qty); } catch (_) {}
+    }
+    for (const r of restocked) {
+      try { await adjustInventoryQty(r.line.transferProductId, r.line.size, store, -r.qty); } catch (_) {}
+    }
+    throw e;
+  }
+
+  const now = new Date();
+  const time = formatHkDateTime(now);
+  const orderTotal = Math.max(0, Math.round(((Number(tx.orderTotal) || 0) + delta) * 100) / 100);
+  const revisions = Array.isArray(tx.revisions) ? tx.revisions.slice() : [];
+  revisions.push({
+    at: time,
+    byName: me.name || me.login || '',
+    removed: restocked.map((r) => ({ name: r.line.name, size: r.line.size, qty: r.qty })),
+    added: deducted.map((d) => ({ name: d.sellable.name, size: d.sellable.size, qty: d.qty })),
+  });
+  await posTransactionsCol().updateOne(
+    { id },
+    { $set: { items, orderTotal, revisions, orderStatus: `已換貨（${store}店）`, updatedAt: time, updatedAtMs: now.getTime() } }
+  );
+  const actorName = me.name || me.login || me.id;
+  async function writeAdj(productId, productName, size, qty, beforeHint, reason) {
+    const before = {};
+    const after = {};
+    for (const s of TRANSFER_STORES) {
+      const q = await getInventoryQty(productId, size, s);
+      after[s] = q;
+      before[s] = s === store ? beforeHint : q;
+    }
+    const adjId = 'AD' + String(now.getTime()) + '-' + crypto.randomBytes(2).toString('hex');
+    await transferStockAdjustmentsCol().insertOne({
+      _id: adjId, id: adjId, type: 'pos_exchange', reason,
+      productId, productName, size, before, after, store, qty,
+      posTransactionId: id, posOrderNo: tx.orderNo,
+      createdAt: time, createdAtMs: now.getTime(),
+      createdBy: String(me.id), createdByName: actorName,
+    });
+  }
+  for (const r of restocked) await writeAdj(r.line.transferProductId, r.line.name || '', r.line.size, r.qty, r.before, 'POS 換貨回庫');
+  for (const d of deducted) await writeAdj(d.sellable.transferProductId, d.sellable.name || '', d.sellable.size, d.qty, d.before, 'POS 換貨出庫');
+  await appendModuleLog({
+    module: 'pos', time, action: 'POS 換貨',
+    detail: `${tx.orderNo || id}｜${store}｜刪 ${restocked.length}｜加 ${deducted.length}`,
+    userId: me.id, userName: actorName, user: actorName,
+  });
+  return stripPosTransaction(await posTransactionsCol().findOne({ id }));
 }
 
 export async function exchangePosTransaction(user, txId, payload = {}) {
@@ -7630,6 +8125,7 @@ async function getSystemSettingsInternal() {
   return {
     holidays: normalizeHolidays(doc?.holidays),
     shiftPeriods: normalizeShiftPeriods(doc?.shiftPeriods),
+    memberDiscounts: normalizeMemberDiscounts(doc?.memberDiscounts),
   };
 }
 
@@ -7652,6 +8148,37 @@ async function holidayDatesNow() {
   const dates = settings.holidays.map((h) => h.date);
   holidayDatesCache = { ms: Date.now(), dates };
   return dates;
+}
+
+const DEFAULT_MEMBER_DISCOUNTS = {
+  normal: 0.95,
+  vip: 0.85,
+  coach: 0.85,
+  senior: 0.75,
+  seniorRed: 0.85,
+  birthday: 0.75,
+};
+let memberDiscountCache = { ...DEFAULT_MEMBER_DISCOUNTS };
+
+function clampDiscountRate(raw, fallback) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0.1 || n > 1) return fallback;
+  return Math.round(n * 1000) / 1000;
+}
+
+function normalizeMemberDiscounts(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const d = DEFAULT_MEMBER_DISCOUNTS;
+  const next = {
+    normal: clampDiscountRate(src.normal, d.normal),
+    vip: clampDiscountRate(src.vip, d.vip),
+    coach: clampDiscountRate(src.coach, d.coach),
+    senior: clampDiscountRate(src.senior, d.senior),
+    seniorRed: clampDiscountRate(src.seniorRed, d.seniorRed),
+    birthday: clampDiscountRate(src.birthday, d.birthday),
+  };
+  memberDiscountCache = next;
+  return next;
 }
 
 export const MEMBER_LEVELS = [
@@ -7690,25 +8217,29 @@ export function memberPricingFor(level, { holidayDates = [], at = new Date(), bi
   const isRedDay = info.isWeekend || (holidayDates || []).includes(info.ymd);
   let rate = 1;
   let fold = '原價';
+  const rates = memberDiscountCache;
   if (lv === '普通會員') {
-    rate = 0.95;
-    fold = '95折';
-  } else if (lv === '尊貴會員' || lv === '教練會員') {
-    rate = 0.85;
-    fold = '85折';
+    rate = rates.normal;
+    fold = discountFoldFromRate(rate);
+  } else if (lv === '尊貴會員') {
+    rate = rates.vip;
+    fold = discountFoldFromRate(rate);
+  } else if (lv === '教練會員') {
+    rate = rates.coach;
+    fold = discountFoldFromRate(rate);
   } else if (lv === '長者會員') {
     if (isRedDay) {
-      rate = 0.85;
-      fold = '85折（星期六日／紅日）';
+      rate = rates.seniorRed;
+      fold = `${discountFoldFromRate(rate)}（星期六日／紅日）`;
     } else {
-      rate = 0.75;
-      fold = '75折（平日）';
+      rate = rates.senior;
+      fold = `${discountFoldFromRate(rate)}（平日）`;
     }
   }
   const birthday = isBirthdayWindow(birthDay, birthMonth, at);
-  if (birthday && rate > 0.75) {
-    rate = 0.75;
-    fold = '75折（生日優惠）';
+  if (birthday && rate > rates.birthday) {
+    rate = rates.birthday;
+    fold = `${discountFoldFromRate(rate)}（生日優惠）`;
   } else if (birthday) {
     fold = fold.includes('生日') ? fold : `${fold}／生日優惠`;
   }
@@ -7731,6 +8262,7 @@ export async function getSystemSettings(user) {
   return {
     settings,
     levels: MEMBER_LEVELS,
+    memberDiscounts: settings.memberDiscounts,
     canEdit: posCanManageCatalog(me),
     today: memberPricingFor('長者會員', { holidayDates: settings.holidays.map((h) => h.date) }),
   };
@@ -7740,13 +8272,15 @@ export async function updateSystemSettings(user, input = {}) {
   await connectMongo();
   const touchesHolidays = input.holidays != null;
   const touchesShifts = input.shiftPeriods != null;
-  if (!touchesHolidays && !touchesShifts) throw new Error('沒有要更新的設定');
-  if (touchesHolidays && !posCanManageCatalog(user)) throw new Error('只有管理員／主管可修改系統設置');
+  const touchesDiscounts = input.memberDiscounts != null;
+  if (!touchesHolidays && !touchesShifts && !touchesDiscounts) throw new Error('沒有要更新的設定');
+  if ((touchesHolidays || touchesDiscounts) && !posCanManageCatalog(user)) throw new Error('只有管理員／主管可修改系統設置');
   if (touchesShifts && !canEditRoster(user)) throw new Error('只有經理、主管或系統管理員可以設定時間段');
   const me = publicUser(user);
   const current = await getSystemSettingsInternal();
   const holidays = touchesHolidays ? normalizeHolidays(input.holidays) : current.holidays;
   const shiftPeriods = touchesShifts ? normalizeShiftPeriods(input.shiftPeriods) : current.shiftPeriods;
+  const memberDiscounts = touchesDiscounts ? normalizeMemberDiscounts(input.memberDiscounts) : current.memberDiscounts;
   const time = formatHkDateTime();
   await metaCol().updateOne(
     { _id: SYSTEM_SETTINGS_ID },
@@ -7754,6 +8288,7 @@ export async function updateSystemSettings(user, input = {}) {
       $set: {
         holidays,
         shiftPeriods,
+        memberDiscounts,
         updatedAt: time,
         updatedAtMs: Date.now(),
         updatedBy: String(me.id),
@@ -7766,8 +8301,10 @@ export async function updateSystemSettings(user, input = {}) {
   await appendModuleLog({
     module: 'settings',
     time,
-    action: touchesShifts && !touchesHolidays ? '更新更表時間段' : '更新紅日假期',
-    detail: touchesShifts && !touchesHolidays ? `共 ${shiftPeriods.length} 段` : `共 ${holidays.length} 日`,
+    action: touchesDiscounts ? '更新會員折扣' : (touchesShifts && !touchesHolidays ? '更新更表時間段' : '更新紅日假期'),
+    detail: touchesDiscounts
+      ? `普通 ${memberDiscounts.normal}｜尊貴 ${memberDiscounts.vip}｜教練 ${memberDiscounts.coach}｜長者平日 ${memberDiscounts.senior}｜長者紅日 ${memberDiscounts.seniorRed}｜生日 ${memberDiscounts.birthday}`
+      : (touchesShifts && !touchesHolidays ? `共 ${shiftPeriods.length} 段` : `共 ${holidays.length} 日`),
     userId: me.id,
     userName: me.name || me.login,
     user: me.name || me.login,
@@ -8015,6 +8552,14 @@ function stripPointLedger(doc) {
   return rest;
 }
 
+/** 直接介紹人獎勵：與消費人相同，按實收 5%（見結帳 earn）。 */
+const REFERRAL_DIRECT_RATE = 0.05;
+/**
+ * 間接介紹人（第二層起，例如 A←B←C 的 A）暫用此比例。
+ * 之後要改 A 從 C 拿多少，只改這裡即可。
+ */
+const REFERRAL_INDIRECT_RATE = 0.05;
+
 /** delta>0 加分；delta<0 扣分（不足則扣至 0） */
 async function applyMemberPoints({
   memberId,
@@ -8085,21 +8630,42 @@ async function applyMemberPoints({
   };
   await memberPointsCol().insertOne(entry);
   let referral = null;
-  // 被介紹人消費：本人與介紹人各得實收金額 5%（整數分）。退貨／換貨扣回時，介紹人同步扣回。
+  // 被介紹人消費：本人與介紹鏈各得獎勵（整數分）。直接介紹人 5%；再上一層暫同 5%（REFERRAL_INDIRECT_RATE，之後可改）。退貨／換貨扣回時同步扣回。
   if (!skipReferral && (type === 'earn' || type === 'return')) {
-    const referrerId = String(member.referrerId || '').trim();
     const selfId = String(member.id || member.memberNo || member._id || '').trim();
     const pairPoints = type === 'earn' ? actual : Math.abs(Number(want) || 0);
-    if (referrerId && referrerId !== selfId && pairPoints > 0) {
-      const amountLabel = amountBase != null && amountBase !== '' ? `$${amountBase}` : '';
+    const amountLabel = amountBase != null && amountBase !== '' ? `$${amountBase}` : '';
+    const sourceName = member.name || selfId;
+    const visited = new Set([selfId].filter(Boolean));
+    let currentId = String(member.referrerId || '').trim();
+    let level = 1;
+    const maxDepth = 20;
+    while (currentId && !visited.has(currentId) && level <= maxDepth && pairPoints > 0) {
+      visited.add(currentId);
+      // 直接介紹人：與消費人相同 5% 積分；間接（第二層起）：暫用 REFERRAL_INDIRECT_RATE（預設同 5%）
+      let award = pairPoints;
+      let rateLabel = '5%';
+      if (level >= 2) {
+        const base = Number(amountBase);
+        if (Number.isFinite(base) && base > 0) {
+          award = Math.max(0, Math.round(base * REFERRAL_INDIRECT_RATE));
+        } else {
+          award = Math.max(0, Math.round(pairPoints * (REFERRAL_INDIRECT_RATE / REFERRAL_DIRECT_RATE)));
+        }
+        rateLabel = `${Math.round(REFERRAL_INDIRECT_RATE * 1000) / 10}%`;
+      }
+      if (!award) {
+        currentId = '';
+        break;
+      }
       try {
-        referral = await applyMemberPoints({
-          memberId: referrerId,
-          delta: type === 'earn' ? pairPoints : -pairPoints,
+        const awarded = await applyMemberPoints({
+          memberId: currentId,
+          delta: type === 'earn' ? award : -award,
           type: type === 'earn' ? 'referral_earn' : 'referral_return',
           reason: type === 'earn'
-            ? `介紹獎勵｜${member.name || selfId}｜實收${amountLabel}×5%`
-            : `介紹獎勵扣回｜${member.name || selfId}｜實收${amountLabel}×5%`,
+            ? `介紹獎勵${level > 1 ? `（第${level}層）` : ''}｜${sourceName}｜實收${amountLabel}×${rateLabel}`
+            : `介紹獎勵扣回${level > 1 ? `（第${level}層）` : ''}｜${sourceName}｜實收${amountLabel}×${rateLabel}`,
           actor,
           posTransactionId,
           posOrderNo,
@@ -8109,8 +8675,13 @@ async function applyMemberPoints({
           sourceMemberId: selfId,
           sourceMemberName: member.name || '',
         });
+        if (!referral) referral = awarded;
+        const nextDoc = await findMemberDoc(currentId);
+        currentId = String(nextDoc?.referrerId || '').trim();
+        level += 1;
       } catch (e) {
         console.warn('POS referral points skipped:', e.message || e);
+        break;
       }
     }
   }
