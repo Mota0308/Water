@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import express from 'express';
 import { renderHoldPdf } from './holdPdf.js';
+import { buildRosterPdfTable, renderRosterPdf } from './rosterPdf.js';
 import cors from 'cors';
 import multer from 'multer';
 import path from 'path';
@@ -580,6 +581,29 @@ app.put('/api/roster', requireAuth, async (req, res) => {
   } catch (e) {
     const msg = String(e.message || e);
     res.status(/沒有權限/.test(msg) ? 403 : 400).json({ error: msg });
+  }
+});
+
+app.get('/api/roster/pdf', requireAuth, async (req, res) => {
+  try {
+    const hidden = String(req.query?.hidden || '')
+      .split(',')
+      .map((id) => id.trim())
+      .filter(Boolean);
+    const table = await buildRosterPdfTable({
+      month: req.query?.month,
+      filter: req.query?.filter,
+      hiddenIds: hidden,
+    });
+    const pdf = await renderRosterPdf(table);
+    const suffix = table.filter && table.filter !== '全部' ? `-${table.filter}` : '';
+    const filename = `更表-${table.month}${suffix}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="roster-${table.month}.pdf"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+    res.send(pdf);
+  } catch (e) {
+    console.error(e);
+    res.status(400).json({ error: String(e.message || e) });
   }
 });
 

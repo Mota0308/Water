@@ -6481,7 +6481,7 @@ function hkNowParts(){
   }).formatToParts(new Date());
   const g = function(t){
     const v = ((parts.find(function(p){ return p.type===t; })||{}).value) || '00';
-    return v==='24' ? '00' : v;
+    return (t==='hour' && v==='24') ? '00' : v;
   };
   return { y:Number(g('year')), m:Number(g('month')), d:Number(g('day')), hh:g('hour'), mm:g('minute') };
 }
@@ -9873,6 +9873,31 @@ async function saveRosterCell(userId, date, value){
   closeModal();
   render();
 }
+async function exportRosterPdf(){
+  if(!rosterMonth) rosterMonth = hkYmd().slice(0, 7);
+  if(rosterLoadedKey!==rosterMonth){
+    alert2('更表仍在載入，請稍後再匯出。');
+    return;
+  }
+  const hidden = Object.keys(rosterHiddenIds || {}).join(',');
+  try{
+    const r = await apiFetch('/api/roster/pdf?month='+encodeURIComponent(rosterMonth)
+      +'&filter='+encodeURIComponent(rosterFilter || '全部')
+      +(hidden ? '&hidden='+encodeURIComponent(hidden) : ''));
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const suffix = rosterFilter && rosterFilter!=='全部' ? '-'+rosterFilter : '';
+    a.href = url;
+    a.download = '更表-'+rosterMonth+suffix+'.pdf';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
+  }catch(e){
+    alert2(e.message||'匯出失敗');
+  }
+}
 function vRoster(){
   if(!rosterMonth) rosterMonth = hkYmd().slice(0, 7);
   if(rosterLoadedKey!==rosterMonth && !rosterLoading){
@@ -9935,6 +9960,7 @@ function vRoster(){
     +'<input type="month" value="'+escHtml(rosterMonth)+'" onchange="rosterSetMonth(this.value)">'
     +'<button type="button" class="btn gray sm" data-call="rosterShiftMonth" data-arg0="1">下一月</button>'
     +'<select onchange="rosterSetFilter(this.value)">'+filterOpts+'</select>'
+    +'<button type="button" class="btn sm" data-call="exportRosterPdf">匯出PDF</button>'
     +'</div>'
     +hiddenPanel
     +(rosterLoading && rosterLoadedKey!==rosterMonth ? '<p style="color:#888">更表載入中…</p>' : '')
