@@ -6393,7 +6393,7 @@ function vStaffDirectory(){
       '</tr>';
   }).join('');
   return '<div class="card"><h2>員工資料</h2>'+
-    '<p style="font-size:13px;color:#666;margin-bottom:8px">假期額度顯示為今年剩餘／每年日數。每年到入職日，已扣的年假不再計算，剩餘會回到每年日數。病假、事假不扣這額度。</p>'+
+    '<p style="font-size:13px;color:#666;margin-bottom:8px">假期額度顯示為今年剩餘／每年日數。AL 和已批准的年假會扣額度，上午／下午計 0.5 天。每年到入職日，已扣的假期不再計算，剩餘會回到每年日數。病假、事假不扣這額度。</p>'+
     '<div class="table-wrap"><table><thead><tr><th>姓名</th><th>電話</th><th>地區／單位</th><th>入職日期</th><th>假期額度</th><th>操作</th></tr></thead>'+
     '<tbody>'+(rows||'<tr><td colspan="6">尚無賬號</td></tr>')+'</tbody></table></div></div>';
 }
@@ -9026,8 +9026,9 @@ async function npOnFilesPick(input){
   npRenderFileList();
 }
 const ROSTER_STORES = ['觀塘','荔枝角','灣仔','屯門'];
+const ROSTER_DUTY_TYPES = ['Do','Off','AL'];
 const ROSTER_CHOICES = ROSTER_STORES.concat(['休息']);
-const ROSTER_FILTERS = ROSTER_CHOICES.concat(['請假']);
+const ROSTER_FILTERS = ROSTER_STORES.concat(['Do','Off','AL','休息','請假']);
 const ROSTER_WEEKDAYS = ['日','一','二','三','四','五','六'];
 let rosterMonth = '';
 let rosterFilter = '全部';
@@ -9102,27 +9103,66 @@ function rosterNormalizeColor(raw){
   const color = String(raw || '').trim().toLowerCase();
   return ROSTER_COLOR_OPTIONS.some(function(opt){ return opt.id === color; }) ? color : '';
 }
+function rosterDutyTypeOf(item){
+  const typed = String(item && item.dutyType || '').trim();
+  if(ROSTER_DUTY_TYPES.indexOf(typed)>=0) return typed;
+  const value = String(item && item.value || '');
+  if(value==='Off' || value==='休息') return 'Off';
+  if(value==='AL' || value==='請假') return 'AL';
+  if(ROSTER_STORES.indexOf(value)>=0) return 'Do';
+  return value ? 'Do' : 'Off';
+}
+function rosterNormalizePeriod(raw){
+  const period = String(raw || '').trim();
+  if(period==='上午' || period==='下午') return period;
+  return '全日';
+}
+function rosterLeavePeriodDays(period){
+  return rosterNormalizePeriod(period)==='全日' ? 1 : 0.5;
+}
+function rosterNormalizeEntry(item){
+  if(!item) return null;
+  let value = String(item.value || '');
+  const dutyType = rosterDutyTypeOf(item);
+  if(dutyType==='Off' && value!=='休息') value = 'Off';
+  if(dutyType==='AL' && value!=='請假') value = 'AL';
+  if(dutyType==='Do' && ROSTER_STORES.indexOf(value)<0) return null;
+  if(!value) return null;
+  return {
+    value: value,
+    dutyType: dutyType,
+    shift: dutyType==='Do' ? String(item.shift || '') : '',
+    period: (dutyType==='AL' && value==='AL') ? rosterNormalizePeriod(item.period) : '',
+    note: String(item.note || ''),
+    color: rosterNormalizeColor(item.color),
+  };
+}
 function rosterNormalizeEntries(cell){
   if(!cell) return [];
   if(Array.isArray(cell.entries) && cell.entries.length){
-    return cell.entries.map(function(item){
-      return {
-        value: String(item && item.value || ''),
-        shift: String(item && item.shift || ''),
-        note: String(item && item.note || ''),
-        color: rosterNormalizeColor(item && item.color),
-      };
-    }).filter(function(item){ return !!item.value; });
+    return cell.entries.map(rosterNormalizeEntry).filter(Boolean);
   }
-  if(cell.value){
-    return [{
-      value: String(cell.value),
-      shift: String(cell.shift||''),
-      note: String(cell.note||''),
-      color: rosterNormalizeColor(cell.color),
-    }];
-  }
-  return [];
+  const entry = rosterNormalizeEntry(cell);
+  return entry ? [entry] : [];
+}
+function rosterEntryLabel(item){
+  if(!item) return 'Off';
+  if(item.value==='請假') return '請假';
+  const duty = rosterDutyTypeOf(item);
+  if(duty==='Off') return 'Off';
+  if(duty==='AL') return 'AL';
+  return item.value || 'Do';
+}
+function rosterDefaultDraft(item){
+  if(!item) return { dutyType:'Off', value:'', shift:'', period:'全日', note:'', color:'' };
+  return {
+    dutyType: rosterDutyTypeOf(item),
+    value: ROSTER_STORES.indexOf(item.value)>=0 ? item.value : '',
+    shift: item.shift || '',
+    period: item.period || '全日',
+    note: item.note || '',
+    color: item.color || '',
+  };
 }
 function rosterCell(userId, date){
   const hit = rosterCells.find(function(c){ return c && String(c.userId)===String(userId) && c.date===date; }) || null;
@@ -9133,6 +9173,7 @@ function rosterCell(userId, date){
     userId: String(hit.userId),
     date: hit.date,
     value: entries[0].value,
+    dutyType: entries[0].dutyType || '',
     shift: entries[0].shift,
     note: entries[0].note,
     color: entries[0].color || '',
@@ -9144,33 +9185,50 @@ function rosterCellValue(userId, date){
   return hit ? hit.value : '';
 }
 function rosterCellHasValue(cell, value){
+  const entries = rosterNormalizeEntries(cell);
+  if(value==='Off'){
+    if(!entries.length) return true;
+    return entries.some(function(item){ return rosterDutyTypeOf(item)==='Off'; });
+  }
+  if(value==='AL'){
+    return entries.some(function(item){ return item.value==='AL' || rosterDutyTypeOf(item)==='AL' && item.value!=='請假'; });
+  }
+  if(value==='Do'){
+    return entries.some(function(item){ return rosterDutyTypeOf(item)==='Do'; });
+  }
   if(!cell) return false;
-  return rosterNormalizeEntries(cell).some(function(item){ return item.value === value; });
+  return entries.some(function(item){ return item.value === value; });
 }
 function rosterCellTone(cell){
   const entries = rosterNormalizeEntries(cell);
-  if(!entries.length) return '';
+  if(!entries.length) return ' roster-v-Off';
   if(entries[0].color) return ' roster-c-'+entries[0].color;
   if(entries.some(function(item){ return item.value === '請假'; })) return ' roster-v-請假';
+  if(entries.some(function(item){ return rosterDutyTypeOf(item)==='AL'; })) return ' roster-v-AL';
+  if(entries.every(function(item){ return rosterDutyTypeOf(item)==='Off'; })) return ' roster-v-Off';
   return ' roster-v-'+entries[0].value;
 }
 function rosterCellBody(cell, editable){
   const entries = rosterNormalizeEntries(cell);
-  if(!entries.length) return editable ? '<span class="roster-plus">編</span>' : '';
+  if(!entries.length) return '<div class="roster-entry"><div class="roster-entry-place">Off</div></div>';
   return entries.map(function(item){
     const colorCls = item.color ? ' roster-c-'+item.color : '';
+    const duty = rosterDutyTypeOf(item);
     return '<div class="roster-entry'+colorCls+'">'
-      +'<div class="roster-entry-place">'+escHtml(item.value)+'</div>'
+      +(duty==='Do' ? '<div class="roster-meta">Do</div>' : '')
+      +'<div class="roster-entry-place">'+escHtml(rosterEntryLabel(item))+'</div>'
       +(item.shift ? '<div class="roster-meta">'+escHtml(item.shift)+'</div>' : '')
+      +(item.period && item.period!=='全日' ? '<div class="roster-meta">'+escHtml(item.period)+'</div>' : '')
       +(item.note ? '<div class="roster-meta roster-note">'+escHtml(item.note)+'</div>' : '')
       +'</div>';
   }).join('');
 }
 function rosterCellTip(cell){
   const entries = rosterNormalizeEntries(cell);
-  if(!entries.length) return '';
+  if(!entries.length) return 'Off';
   return entries.map(function(item){
-    return [item.value, item.shift, item.note].filter(Boolean).join(' ');
+    const duty = rosterDutyTypeOf(item);
+    return [duty, rosterEntryLabel(item)===duty ? '' : rosterEntryLabel(item), item.period && item.period!=='全日' ? item.period : '', item.shift, item.note].filter(Boolean).join(' ');
   }).join('｜');
 }
 function rosterPeople(){
@@ -9194,6 +9252,11 @@ function rosterVisiblePeople(){
   const people = rosterPeople();
   if(rosterFilter==='全部') return people;
   return people.filter(function(u){
+    if(rosterFilter==='Off'){
+      return rosterDays(rosterMonth).some(function(day){
+        return rosterCellHasValue(rosterCell(u.id, day.date), 'Off');
+      });
+    }
     return rosterCells.some(function(c){
       return String(c.userId)===String(u.id)
         && String(c.date||'').indexOf(rosterMonth+'-')===0
@@ -9250,6 +9313,7 @@ async function loadRosterMonth(month){
         userId: String(cell.userId),
         date: cell.date,
         value: entries[0].value,
+        dutyType: entries[0].dutyType || '',
         shift: entries[0].shift,
         note: entries[0].note,
         color: entries[0].color || '',
@@ -9295,12 +9359,15 @@ function rosterColorPickerHtml(idx, selected){
 }
 function rosterEditListHtml(){
   const entries = (rosterEditState && rosterEditState.entries) || [];
-  if(!entries.length) return '<p class="clock-note">尚未加入任何時段。可在下方選門市和時間段後按「加入」。</p>';
+  if(!entries.length) return '<p class="clock-note">此格默認為 Off。改為 Do 後才會出現時間段，可再加入。</p>';
   return '<div class="roster-edit-list">'+entries.map(function(item, idx){
     const editing = rosterEditState && rosterEditState.editIndex === idx;
     const colorCls = item.color ? ' roster-c-'+item.color : '';
+    const duty = rosterDutyTypeOf(item);
     return '<div class="roster-edit-item'+(editing?' editing':'')+colorCls+'">'
-      +'<div><b>'+escHtml(item.value)+'</b>'
+      +'<div><b>'+escHtml(duty)+'</b>'
+      +(duty==='Do' ? '　'+escHtml(rosterEntryLabel(item)) : (rosterEntryLabel(item)!==duty ? '　'+escHtml(rosterEntryLabel(item)) : ''))
+      +(item.period && item.period!=='全日' ? '　'+escHtml(item.period) : '')
       +(item.shift ? '　'+escHtml(item.shift) : '')
       +(item.note ? '<div class="roster-meta">'+escHtml(item.note)+'</div>' : '')
       +'</div>'
@@ -9311,23 +9378,58 @@ function rosterEditListHtml(){
       +'</div></div>';
   }).join('')+'</div>';
 }
+function rosterEditReadDraft(){
+  const fallback = (rosterEditState && rosterEditState.draft) || rosterDefaultDraft(null);
+  const dutyEl = document.getElementById('roster-edit-duty');
+  if(!dutyEl) return fallback;
+  const picked = document.querySelector('#modal-content .roster-choice.green');
+  return {
+    dutyType: String(dutyEl.value || 'Off'),
+    value: picked ? String(picked.getAttribute('data-value') || '') : String(fallback.value || ''),
+    shift: String((document.getElementById('roster-edit-shift') || {}).value || fallback.shift || ''),
+    period: String((document.getElementById('roster-edit-period') || {}).value || fallback.period || '全日'),
+    note: String((document.getElementById('roster-edit-note') || {}).value || ''),
+    color: fallback.color || '',
+  };
+}
 function rosterEditFormHtml(){
   const editing = rosterEditState && rosterEditState.editIndex >= 0;
-  const draft = editing ? rosterEditState.entries[rosterEditState.editIndex] : null;
-  const current = draft ? draft.value : '';
-  const buttons = ROSTER_CHOICES.map(function(choice){
+  const draft = (rosterEditState && rosterEditState.draft) || rosterDefaultDraft(editing ? rosterEditState.entries[rosterEditState.editIndex] : null);
+  const duty = ROSTER_DUTY_TYPES.indexOf(draft.dutyType)>=0 ? draft.dutyType : 'Off';
+  const current = draft.value || '';
+  const dutyOpts = ROSTER_DUTY_TYPES.map(function(name){
+    return '<option value="'+name+'"'+(duty===name?' selected':'')+'>'+name+'</option>';
+  }).join('');
+  const buttons = duty==='Do' ? ROSTER_STORES.map(function(choice){
     const on = current===choice ? ' green' : '';
     return '<button type="button" class="btn sm roster-choice'+on+'" data-value="'+escHtml(choice)+'" onclick="rosterPickChoice(this)">'+escHtml(choice)+'</button>';
-  }).join('');
+  }).join('') : '';
   return '<div class="roster-edit-form">'
-    +'<p style="font-size:13px;color:#666;margin:0 0 8px">'+(editing?'正在修改第 '+(rosterEditState.editIndex+1)+' 段。改完後按「更新這段」。':'選門市／休息與時間段，可加入多段。')+'</p>'
-    +'<div class="actions" style="flex-wrap:wrap;margin:0 0 8px">'+buttons+'</div>'
-    +'<label>時間段</label><select id="roster-edit-shift">'+rosterShiftOptionsHtml(draft ? draft.shift : '')+'</select>'
-    +'<label>備注</label><textarea id="roster-edit-note" maxlength="200" placeholder="選填">'+escHtml(draft && draft.note || '')+'</textarea>'
+    +'<p style="font-size:13px;color:#666;margin:0 0 8px">'+(editing?'正在修改第 '+(rosterEditState.editIndex+1)+' 段。改完後按「更新這段」。':'先選更類型。改為 Do 後才可選時間段。')+'</p>'
+    +'<label>更類型</label><select id="roster-edit-duty" onchange="rosterEditSetDuty(this.value)">'+dutyOpts+'</select>'
+    +(duty==='Do'
+      ? '<div class="actions" style="flex-wrap:wrap;justify-content:flex-start;margin:8px 0">'+buttons+'</div>'
+        +'<label>時間段</label><select id="roster-edit-shift">'+rosterShiftOptionsHtml(draft.shift || '')+'</select>'
+      : '')
+    +(duty==='AL'
+      ? '<label>時段</label><select id="roster-edit-period"><option'+(draft.period==='全日'||!draft.period?' selected':'')+'>全日</option><option'+(draft.period==='上午'?' selected':'')+'>上午</option><option'+(draft.period==='下午'?' selected':'')+'>下午</option></select>'
+      : '')
+    +'<label>備注</label><textarea id="roster-edit-note" maxlength="200" placeholder="選填">'+escHtml(draft.note || '')+'</textarea>'
     +'<div class="actions" style="margin-top:10px">'
     +'<button type="button" class="btn sm" data-call="rosterEditCommit">'+(editing?'更新這段':'加入')+'</button>'
     +(editing?'<button type="button" class="btn gray sm" data-call="rosterEditBegin" data-arg0="-1">取消修改</button>':'')
     +'</div></div>';
+}
+function rosterEditSetDuty(value){
+  if(!rosterEditState) return;
+  const draft = rosterEditReadDraft();
+  draft.dutyType = ROSTER_DUTY_TYPES.indexOf(value)>=0 ? value : 'Off';
+  if(draft.dutyType!=='Do'){
+    draft.shift = '';
+    draft.value = '';
+  }
+  rosterEditState.draft = draft;
+  refreshRosterEditModal(false);
 }
 function rosterEditModalHtml(){
   if(!rosterEditState) return '';
@@ -9335,8 +9437,8 @@ function rosterEditModalHtml(){
   const count = rosterEditState.entries.length;
   return '<h3>編更</h3>'
     +'<p id="roster-edit-now" style="font-size:13px">'+escHtml(person?person.name:rosterEditState.userId)+'｜'+escHtml(rosterEditState.date)
-    +(count ? '｜已有 '+count+' 段' : '｜尚未編更')+'</p>'
-    +'<p style="font-size:13px;color:#666">同一天可加入多個不同門市和時間段，每段都可以修改或刪除。</p>'
+    +(count ? '｜已有 '+count+' 段' : '｜Off')+'</p>'
+    +'<p style="font-size:13px;color:#666">更類型為 Do、Off 或 AL。只有 Do 才需要選時間段。同一天可加入多段。</p>'
     +rosterEditListHtml()
     +rosterEditFormHtml()
     +'<div class="actions" style="flex-wrap:wrap">'
@@ -9344,8 +9446,11 @@ function rosterEditModalHtml(){
     +'<button type="button" class="btn gray sm" data-call="saveRosterCell" data-arg0="'+escHtml(rosterEditState.userId)+'" data-arg1="'+escHtml(rosterEditState.date)+'" data-arg2="">清除整天</button>'
     +'<button type="button" class="btn gray sm" onclick="closeModal()">取消</button></div>';
 }
-function refreshRosterEditModal(){
+function refreshRosterEditModal(keepDraft){
   if(!rosterEditState) return;
+  if(keepDraft !== false && document.getElementById('roster-edit-duty')){
+    rosterEditState.draft = rosterEditReadDraft();
+  }
   const el = document.getElementById('modal-content');
   if(el){
     el.innerHTML = rosterEditModalHtml();
@@ -9361,9 +9466,10 @@ function askRosterCell(userId, date){
     userId: userId,
     date: date,
     entries: rosterNormalizeEntries(cell).map(function(item){
-      return { value: item.value, shift: item.shift, note: item.note, color: item.color || '' };
+      return { value: item.value, dutyType: item.dutyType || rosterDutyTypeOf(item), shift: item.shift, period: item.period || '', note: item.note, color: item.color || '' };
     }),
     editIndex: -1,
+    draft: rosterDefaultDraft(null),
   };
   if(!systemSettingsState.loaded && !systemSettingsState.loading){
     loadSystemSettings().then(function(){ if(rosterEditState) refreshRosterEditModal(); });
@@ -9379,23 +9485,28 @@ function rosterEditBegin(index){
   index = Number(index);
   if(!Number.isFinite(index) || index < 0){
     rosterEditState.editIndex = -1;
+    rosterEditState.draft = rosterDefaultDraft(null);
   }else if(index >= rosterEditState.entries.length){
     return;
   }else if(rosterEditState.editIndex === index){
     rosterEditState.editIndex = -1;
+    rosterEditState.draft = rosterDefaultDraft(null);
   }else{
     rosterEditState.editIndex = index;
+    rosterEditState.draft = rosterDefaultDraft(rosterEditState.entries[index]);
   }
-  refreshRosterEditModal();
+  refreshRosterEditModal(false);
 }
 function rosterEditRemove(index){
   if(!rosterEditState) return;
   index = Number(index);
   if(!Number.isFinite(index) || index < 0 || index >= rosterEditState.entries.length) return;
   rosterEditState.entries.splice(index, 1);
-  if(rosterEditState.editIndex === index) rosterEditState.editIndex = -1;
-  else if(rosterEditState.editIndex > index) rosterEditState.editIndex -= 1;
-  refreshRosterEditModal();
+  if(rosterEditState.editIndex === index){
+    rosterEditState.editIndex = -1;
+    rosterEditState.draft = rosterDefaultDraft(null);
+  }else if(rosterEditState.editIndex > index) rosterEditState.editIndex -= 1;
+  refreshRosterEditModal(true);
 }
 function rosterEditSetColor(index, color){
   if(!rosterEditState) return;
@@ -9404,17 +9515,25 @@ function rosterEditSetColor(index, color){
   const next = rosterNormalizeColor(color);
   const cur = rosterEditState.entries[index];
   cur.color = cur.color === next ? '' : next;
-  refreshRosterEditModal();
+  refreshRosterEditModal(true);
 }
 function rosterEditCommit(){
   if(!rosterEditState) return;
-  const picked = document.querySelector('#modal-content .roster-choice.green');
-  const value = picked ? String(picked.getAttribute('data-value') || '') : '';
-  if(!value){ alert2('請選擇門市或休息。'); return; }
-  const shift = String((document.getElementById('roster-edit-shift') || {}).value || '');
-  const note = String((document.getElementById('roster-edit-note') || {}).value || '').trim();
+  const draft = rosterEditReadDraft();
+  const dutyType = ROSTER_DUTY_TYPES.indexOf(draft.dutyType)>=0 ? draft.dutyType : 'Off';
+  const note = String(draft.note || '').trim();
   const prev = rosterEditState.editIndex >= 0 ? rosterEditState.entries[rosterEditState.editIndex] : null;
-  const entry = { value: value, shift: shift, note: note, color: prev && prev.color ? prev.color : '' };
+  let entry = null;
+  if(dutyType==='Do'){
+    const picked = document.querySelector('#modal-content .roster-choice.green');
+    const value = picked ? String(picked.getAttribute('data-value') || '') : '';
+    if(!value){ alert2('Do 請先選擇門市。'); return; }
+    entry = { dutyType:'Do', value: value, shift: String(draft.shift || ''), note: note, color: prev && prev.color ? prev.color : '' };
+  }else if(dutyType==='AL'){
+    entry = { dutyType:'AL', value:'AL', shift:'', period: rosterNormalizePeriod(draft.period), note: note, color: prev && prev.color ? prev.color : '' };
+  }else{
+    entry = { dutyType:'Off', value:'Off', shift:'', note: note, color: prev && prev.color ? prev.color : '' };
+  }
   if(rosterEditState.editIndex >= 0){
     rosterEditState.entries[rosterEditState.editIndex] = entry;
     rosterEditState.editIndex = -1;
@@ -9422,7 +9541,8 @@ function rosterEditCommit(){
     if(rosterEditState.entries.length >= 8){ alert2('同一天最多 8 段。'); return; }
     rosterEditState.entries.push(entry);
   }
-  refreshRosterEditModal();
+  rosterEditState.draft = rosterDefaultDraft(null);
+  refreshRosterEditModal(false);
 }
 function canApplyLeave(){
   return !!(currentUser && currentUser.active!==false && isRosterPerson(currentUser));
@@ -9456,53 +9576,184 @@ function applyLeaveQuota(quota){
 }
 function leaveQuotaNote(){
   const q = leaveQuota;
-  if(!q || !q.hiredOn) return '<p style="font-size:13px;color:#888">年假要先由主管在員工資料填入職日期和每年日數。病假、事假不扣年假。</p>';
+  if(!q || !q.hiredOn) return '<p style="font-size:13px;color:#888">年假要先由主管在員工資料填入職日期和每年日數。AL 和已批准的年假會扣這額度。病假、事假不扣。</p>';
   const remain = q.leaveRemaining==null ? '—' : String(q.leaveRemaining);
-  return '<p style="font-size:13px;color:#555">今年年假尚餘 <b>'+escHtml(remain)+'</b>／'+escHtml(String(q.annualLeaveDays||0))+' 日，由 '+escHtml(q.leaveYearStart||'')+' 起算，到下一個入職日重置。病假、事假不扣年假。</p>';
+  return '<p style="font-size:13px;color:#555">今年年假尚餘 <b>'+escHtml(remain)+'</b>／'+escHtml(String(q.annualLeaveDays||0))+' 日，由 '+escHtml(q.leaveYearStart||'')+' 起算，到下一個入職日重置。AL、已批准年假會扣額度。病假、事假不扣。</p>';
 }
-function refreshLeaveApplyDays(){
-  const start = String(((document.getElementById('leave-apply-start')||{}).value)||'');
-  const end = String(((document.getElementById('leave-apply-end')||{}).value)||'');
-  const el = document.getElementById('leave-apply-days');
+let leaveApplyState = null;
+function leaveApplyCaptureFields(){
+  if(!leaveApplyState) return;
+  const typeEl = document.getElementById('leave-apply-type');
+  const noteEl = document.getElementById('leave-apply-note');
+  if(typeEl) leaveApplyState.leaveType = String(typeEl.value || '年假');
+  if(noteEl) leaveApplyState.note = String(noteEl.value || '');
+}
+function leaveApplyEachDate(start, end){
+  const out = [];
+  if(!start || !end || end<start) return out;
+  let cur = start;
+  while(cur && cur<=end){
+    out.push(cur);
+    const parts = cur.split('-');
+    const dt = new Date(Date.UTC(+parts[0], +parts[1]-1, +parts[2]+1));
+    cur = dt.getUTCFullYear()+'-'+String(dt.getUTCMonth()+1).padStart(2,'0')+'-'+String(dt.getUTCDate()).padStart(2,'0');
+  }
+  return out;
+}
+function leaveApplySlots(){
+  if(!leaveApplyState || !leaveApplyState.start || !leaveApplyState.end) return [];
+  return leaveApplyEachDate(leaveApplyState.start, leaveApplyState.end).map(function(date){
+    return { date: date, period: rosterNormalizePeriod(leaveApplyState.periods[date] || '全日') };
+  });
+}
+function leaveApplyDays(){
+  return leaveApplySlots().reduce(function(sum, slot){ return sum + rosterLeavePeriodDays(slot.period); }, 0);
+}
+function leaveApplyFillRange(start, end){
+  const periods = {};
+  leaveApplyEachDate(start, end).forEach(function(date){ periods[date] = '全日'; });
+  leaveApplyState.periods = periods;
+}
+function leaveApplyCyclePeriod(date){
+  const cur = rosterNormalizePeriod(leaveApplyState.periods[date] || '全日');
+  leaveApplyState.periods[date] = cur==='全日' ? '上午' : (cur==='上午' ? '下午' : '全日');
+}
+function leaveApplyCalendarHtml(){
+  const month = (leaveApplyState && leaveApplyState.month) || hkYmd().slice(0, 7);
+  const days = rosterDays(month);
+  const firstWd = days.length ? days[0].wd : 0;
+  const blanks = [];
+  for(let i=0;i<firstWd;i++) blanks.push('<div class="leave-cal-day empty"></div>');
+  const start = leaveApplyState && leaveApplyState.start;
+  const end = leaveApplyState && leaveApplyState.end;
+  const cells = days.map(function(day){
+    const inRange = !!(start && end && day.date>=start && day.date<=end);
+    const pendingStart = !!(start && !end && day.date===start);
+    const period = inRange ? rosterNormalizePeriod((leaveApplyState.periods||{})[day.date] || '全日') : '';
+    const cls = 'leave-cal-day'
+      +(inRange?' in-range':'')
+      +(pendingStart?' start':'')
+      +(inRange && day.date===start?' start':'')
+      +(inRange && day.date===end?' end':'')
+      +(day.wd===0 || day.wd===6?' weekend':'');
+    return '<button type="button" class="'+cls+'" data-call="leaveApplyPickDate" data-arg0="'+escHtml(day.date)+'">'
+      +'<span class="leave-cal-num">'+day.d+'</span>'
+      +(period ? '<span class="leave-cal-period">'+escHtml(period)+'</span>' : '')
+      +'</button>';
+  }).join('');
+  const parts = month.split('-');
+  return '<div class="leave-cal">'
+    +'<div class="leave-cal-bar">'
+    +'<button type="button" class="btn gray sm" data-call="leaveApplyShiftMonth" data-arg0="-1">上一月</button>'
+    +'<b>'+escHtml(parts[0]+'年'+Number(parts[1])+'月')+'</b>'
+    +'<button type="button" class="btn gray sm" data-call="leaveApplyShiftMonth" data-arg0="1">下一月</button>'
+    +'</div>'
+    +'<div class="leave-cal-week">'+ROSTER_WEEKDAYS.map(function(name){ return '<div>'+name+'</div>'; }).join('')+'</div>'
+    +'<div class="leave-cal-grid">'+blanks.join('')+cells+'</div>'
+    +'</div>';
+}
+function leaveApplyDaysText(){
+  if(!leaveApplyState || !leaveApplyState.start) return '請先點選開始日期';
+  if(!leaveApplyState.end) return '開始日期：'+leaveApplyState.start+'。請再點選結束日期。';
+  return leaveApplyState.start+' 至 '+leaveApplyState.end+'，共 '+leaveApplyDays()+' 天';
+}
+function leaveApplyModalHtml(){
+  if(!leaveApplyState) return '';
+  const typeOpts = LEAVE_TYPES.map(function(name){
+    return '<option value="'+name+'"'+(leaveApplyState.leaveType===name?' selected':'')+'>'+name+'</option>';
+  }).join('');
+  return '<h3>申請請假</h3>'
+    +'<p style="font-size:13px;color:#666">申請人：'+escHtml(currentUser.name||'')+'。第一次點擊為開始日期，第二次為結束日期。選好範圍後，再點日期會依次改為上午、下午、全日。上午／下午計 0.5 天，全日計 1 天。送出後由經理、主管或系統管理員審批。</p>'
+    +leaveQuotaNote()
+    +leaveApplyCalendarHtml()
+    +'<p id="leave-apply-days" style="font-size:15px;font-weight:bold;margin:8px 0">'+escHtml(leaveApplyDaysText())+'</p>'
+    +'<label>假期類型</label><select id="leave-apply-type">'+typeOpts+'</select>'
+    +'<label>備注</label><textarea id="leave-apply-note" maxlength="200" placeholder="選填">'+escHtml(leaveApplyState.note || '')+'</textarea>'
+    +'<div class="actions"><button type="button" class="btn gray sm" onclick="closeModal()">取消</button>'
+    +'<button type="button" class="btn sm" data-call="submitLeaveApply">送出申請</button></div>';
+}
+function refreshLeaveApplyModal(){
+  if(!leaveApplyState) return;
+  leaveApplyCaptureFields();
+  const el = document.getElementById('modal-content');
   if(!el) return;
-  if(!start || !end){ el.textContent = '請選擇開始和結束日期'; return; }
-  if(end<start){ el.textContent = '結束日期不能早於開始日期'; return; }
-  el.textContent = '共 '+leaveInclusiveDays(start, end)+' 天';
+  el.innerHTML = leaveApplyModalHtml();
+  el.classList.add('modal-wide');
 }
 function openLeaveApply(){
   if(!canApplyLeave()){ alert2('這個賬號不能申請請假。'); return; }
-  const today = hkYmd();
-  const typeOpts = LEAVE_TYPES.map(function(name){
-    return '<option value="'+name+'">'+name+'</option>';
-  }).join('');
-  showModal('<h3>申請請假</h3>'
-    +'<p style="font-size:13px;color:#666">申請人：'+escHtml(currentUser.name||'')+'。天數包含開始和結束當天。送出後由經理、主管或系統管理員審批。</p>'
-    +leaveQuotaNote()
-    +'<label>開始日期</label><input id="leave-apply-start" type="date" value="'+escHtml(today)+'" onchange="refreshLeaveApplyDays()" oninput="refreshLeaveApplyDays()">'
-    +'<label>結束日期</label><input id="leave-apply-end" type="date" value="'+escHtml(today)+'" onchange="refreshLeaveApplyDays()" oninput="refreshLeaveApplyDays()">'
-    +'<p id="leave-apply-days" style="font-size:15px;font-weight:bold;margin:8px 0">共 1 天</p>'
-    +'<label>假期類型</label><select id="leave-apply-type">'+typeOpts+'</select>'
-    +'<label>備注</label><textarea id="leave-apply-note" maxlength="200" placeholder="選填"></textarea>'
-    +'<div class="actions"><button type="button" class="btn gray sm" onclick="closeModal()">取消</button>'
-    +'<button type="button" class="btn sm" data-call="submitLeaveApply">送出申請</button></div>');
+  leaveApplyState = {
+    month: rosterMonth || hkYmd().slice(0, 7),
+    start: '',
+    end: '',
+    periods: {},
+    leaveType: '年假',
+    note: '',
+  };
+  showModal(leaveApplyModalHtml());
+  try{
+    const modalEl = document.getElementById('modal-content');
+    if(modalEl) modalEl.classList.add('modal-wide');
+  }catch(e){}
+}
+function leaveApplyShiftMonth(delta){
+  if(!leaveApplyState) return;
+  leaveApplyCaptureFields();
+  const parts = String(leaveApplyState.month || hkYmd().slice(0, 7)).split('-');
+  const next = new Date(Number(parts[0]), Number(parts[1])-1+Number(delta||0), 1);
+  leaveApplyState.month = next.getFullYear()+'-'+String(next.getMonth()+1).padStart(2,'0');
+  refreshLeaveApplyModal();
+}
+function leaveApplyPickDate(date){
+  if(!leaveApplyState) return;
+  leaveApplyCaptureFields();
+  date = String(date||'');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+  const start = leaveApplyState.start;
+  const end = leaveApplyState.end;
+  if(start && end && date>=start && date<=end){
+    leaveApplyCyclePeriod(date);
+  }else if(!start || (start && end)){
+    leaveApplyState.start = date;
+    leaveApplyState.end = '';
+    leaveApplyState.periods = {};
+    leaveApplyState.periods[date] = '全日';
+  }else{
+    let nextStart = start;
+    let nextEnd = date;
+    if(nextEnd<nextStart){
+      nextStart = date;
+      nextEnd = start;
+    }
+    leaveApplyState.start = nextStart;
+    leaveApplyState.end = nextEnd;
+    leaveApplyFillRange(nextStart, nextEnd);
+  }
+  refreshLeaveApplyModal();
 }
 async function submitLeaveApply(){
   if(leaveSaving) return;
   if(!canApplyLeave()){ alert2('這個賬號不能申請請假。'); return; }
-  const startDate = String(((document.getElementById('leave-apply-start')||{}).value)||'');
-  const endDate = String(((document.getElementById('leave-apply-end')||{}).value)||'');
-  const leaveType = String(((document.getElementById('leave-apply-type')||{}).value)||'');
-  const note = String(((document.getElementById('leave-apply-note')||{}).value)||'').trim();
-  if(!startDate || !endDate){ alert2('請選擇日期段。'); return; }
+  leaveApplyCaptureFields();
+  const startDate = leaveApplyState && leaveApplyState.start || '';
+  const endDate = leaveApplyState && leaveApplyState.end || '';
+  const leaveType = String((leaveApplyState && leaveApplyState.leaveType) || ((document.getElementById('leave-apply-type')||{}).value) || '');
+  const note = String((leaveApplyState && leaveApplyState.note) || ((document.getElementById('leave-apply-note')||{}).value) || '').trim();
+  const slots = leaveApplySlots();
+  if(!startDate || !endDate || !slots.length){ alert2('請在日曆上點選開始日期和結束日期。'); return; }
   if(endDate<startDate){ alert2('結束日期不能早於開始日期。'); return; }
   if(LEAVE_TYPES.indexOf(leaveType)<0){ alert2('請選擇假期類型。'); return; }
-  const days = leaveInclusiveDays(startDate, endDate);
+  const days = leaveApplyDays();
+  if(leaveType==='年假' && leaveQuota && leaveQuota.leaveRemaining!=null && days>Number(leaveQuota.leaveRemaining)){
+    alert2('無法扣除假期額度，尚餘 '+leaveQuota.leaveRemaining+' 日');
+    return;
+  }
   leaveSaving = true;
   try{
     const saved = await apiFetch('/api/leave-requests', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ startDate: startDate, endDate: endDate, leaveType: leaveType, note: note })
+      body: JSON.stringify({ startDate: startDate, endDate: endDate, leaveType: leaveType, note: note, slots: slots })
     });
     const request = saved && saved.request ? saved.request : saved;
     if(request && request.id){
@@ -9521,6 +9772,7 @@ async function submitLeaveApply(){
     return;
   }
   leaveSaving = false;
+  leaveApplyState = null;
   closeModal();
   render();
 }
@@ -9548,6 +9800,7 @@ async function decideLeaveRequest(id, decision){
           userId: String(cell.userId),
           date: cell.date,
           value: entries[0].value,
+          dutyType: entries[0].dutyType || '',
           shift: entries[0].shift,
           note: entries[0].note,
           entries: entries,
@@ -9569,7 +9822,7 @@ function leaveRequestRowsHtml(){
       ? '<button type="button" class="btn green sm" data-call="decideLeaveRequest" data-arg0="'+escHtml(String(row.id))+'" data-arg1="同意">同意</button>'
         +'<button type="button" class="btn red sm" data-call="decideLeaveRequest" data-arg0="'+escHtml(String(row.id))+'" data-arg1="拒絕">拒絕</button>'
       : '';
-    return '<tr><td>'+escHtml(row.userName||row.userId)+'</td><td>'+escHtml(leaveRangeLabel(row))+'</td><td>'+escHtml(String(row.days||''))+'</td><td>'+escHtml(row.leaveType||'—')+'</td><td>'+escHtml(row.note||'—')+'</td><td>'+escHtml(row.atLabel||'')+'</td><td>'+escHtml(row.status||'')+'</td><td class="actions-row">'+actions+'</td></tr>';
+    return '<tr><td>'+escHtml(row.userName||row.userId)+'</td><td>'+escHtml(leaveRangeLabel(row))+'</td><td>'+escHtml(String(row.days==null?'':row.days))+'</td><td>'+escHtml(row.leaveType||'—')+'</td><td>'+escHtml(row.note||'—')+'</td><td>'+escHtml(row.atLabel||'')+'</td><td>'+escHtml(row.status||'')+'</td><td class="actions-row">'+actions+'</td></tr>';
   }).join('');
   return '<h3 style="margin-top:16px">申請記錄</h3>'
     +(rows
@@ -9585,10 +9838,10 @@ async function saveRosterCell(userId, date, value){
     entries = [];
   }else if(rosterEditState && String(rosterEditState.userId)===userId && rosterEditState.date===date){
     entries = rosterEditState.entries.map(function(item){
-      return { value: item.value, shift: item.shift || '', note: item.note || '', color: item.color || '' };
+      return { value: item.value, dutyType: item.dutyType || rosterDutyTypeOf(item), shift: item.shift || '', period: item.period || '', note: item.note || '', color: item.color || '' };
     });
   }else if(arguments.length >= 3 && value){
-    entries = [{ value: String(value), shift: '', note: '', color: '' }];
+    entries = [{ value: String(value), dutyType: rosterDutyTypeOf({ value: value }), shift: '', note: '', color: '' }];
   }
   try{
     const data = await apiFetch('/api/roster', {
@@ -9603,12 +9856,15 @@ async function saveRosterCell(userId, date, value){
         userId: String(data.userId || userId),
         date: data.date || date,
         value: saved[0].value,
+        dutyType: saved[0].dutyType || '',
         shift: saved[0].shift,
+        period: saved[0].period || '',
         note: saved[0].note,
         color: saved[0].color || '',
         entries: saved,
       });
     }
+    if(data && data.quota) applyLeaveQuota(data.quota);
   }catch(e){
     alert2(e.message||'儲存失敗');
     return;
@@ -9671,7 +9927,7 @@ function vRoster(){
       + '</div>'
     : '';
   return '<div class="card"><h2>🗓️ 更表｜'+title+'</h2>'
-    +'<p style="font-size:13px;color:#666;margin:0 0 10px">'+(editable?'按「申請請假」送出自己的請假。點日曆格子可編更，同一天可加多段門市和時間段。點員工名字可隱藏該列。':'按「申請請假」送出自己的請假。你可以查看所有同事的更表。點員工名字可隱藏該列。')+'</p>'
+    +'<p style="font-size:13px;color:#666;margin:0 0 10px">'+(editable?'按「申請請假」送出自己的請假。格子默認為 Off。點日曆格子可編更，改為 Do 後才可選時間段。點員工名字可隱藏該列。':'按「申請請假」送出自己的請假。你可以查看所有同事的更表。點員工名字可隱藏該列。')+'</p>'
     +'<div class="roster-bar">'
     +applyBtn
     +hiddenBtn
@@ -12636,6 +12892,7 @@ function closeModal(){
   if(el) el.classList.remove('modal-wide');
   document.getElementById('modal-bg').classList.add('hidden');
   rosterEditState = null;
+  leaveApplyState = null;
   try{ clearModalUploadDraft(); }catch(e){}
 }
 function alert2(msg){ showModal(`<h3>提示</h3><p style="font-size:14px">${msg}</p><div class="actions"><button class="btn sm" onclick="closeModal()">確定</button></div>`); }

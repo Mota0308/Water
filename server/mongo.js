@@ -1268,14 +1268,13 @@ export async function appendModuleLog(entry) {
 export async function listUsersPublic() {
   await connectMongo();
   const docs = await usersCol().find({}).sort({ login: 1 }).toArray();
-  const leaves = await leaveRequestsCol().find({
-    leaveType: '年假',
-    status: { $in: ['待審', '已同意'] },
-  }).toArray();
-  return docs.map((doc) => attachLeaveQuota(publicUser(doc), doc, leaves));
+  const ctx = await loadLeaveQuotaContext();
+  return docs.map((doc) => attachLeaveQuota(publicUser(doc), doc, ctx.leaves, ctx.rosterDocs));
 }
 
-const ROSTER_VALUES = new Set(['觀塘', '荔枝角', '灣仔', '屯門', '休息', '請假']);
+const ROSTER_VALUES = new Set(['觀塘', '荔枝角', '灣仔', '屯門', '休息', '請假', 'Off', 'AL']);
+const ROSTER_DUTY_TYPES = new Set(['Do', 'Off', 'AL']);
+const ROSTER_STORE_VALUES = new Set(['觀塘', '荔枝角', '灣仔', '屯門']);
 const ROSTER_MAX_ENTRIES = 8;
 const ROSTER_COLORS = new Set(['red', 'yellow', 'black', 'green', 'blue', 'orange']);
 
@@ -1288,13 +1287,30 @@ function normalizeRosterColor(raw) {
   return ROSTER_COLORS.has(color) ? color : '';
 }
 
+function rosterDutyTypeOf(raw, value) {
+  const typed = String(raw?.dutyType || '').trim();
+  if (ROSTER_DUTY_TYPES.has(typed)) return typed;
+  if (value === 'Off' || value === '休息') return 'Off';
+  if (value === 'AL' || value === '請假') return 'AL';
+  if (ROSTER_STORE_VALUES.has(value)) return 'Do';
+  return '';
+}
+
 function normalizeRosterEntry(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const value = String(raw.value || '').trim();
+  let value = String(raw.value || '').trim();
+  const dutyType = rosterDutyTypeOf(raw, value);
+  if (dutyType === 'Off') value = value === '休息' ? '休息' : 'Off';
+  if (dutyType === 'AL') value = value === '請假' ? '請假' : 'AL';
+  if (dutyType === 'Do' && !ROSTER_STORE_VALUES.has(value)) return null;
   if (!ROSTER_VALUES.has(value)) return null;
+  const shift = dutyType === 'Do' ? String(raw.shift || '').trim().slice(0, 40) : '';
+  const period = (dutyType === 'AL' && value === 'AL') ? normalizeLeavePeriod(raw.period) : '';
   return {
     value,
-    shift: String(raw.shift || '').trim().slice(0, 40),
+    dutyType: dutyType || (ROSTER_STORE_VALUES.has(value) ? 'Do' : ''),
+    shift,
+    period,
     note: String(raw.note || '').trim().slice(0, 200),
     color: normalizeRosterColor(raw.color),
   };
@@ -1312,12 +1328,15 @@ function rosterEntriesFromDoc(doc) {
   }
   const value = String(doc?.value || '').trim();
   if (!ROSTER_VALUES.has(value)) return [];
-  return [{
+  const entry = normalizeRosterEntry({
     value,
-    shift: String(doc?.shift || '').trim().slice(0, 40),
-    note: String(doc?.note || '').trim().slice(0, 200),
-    color: normalizeRosterColor(doc?.color),
-  }];
+    dutyType: doc?.dutyType,
+    shift: doc?.shift,
+    period: doc?.period,
+    note: doc?.note,
+    color: doc?.color,
+  });
+  return entry ? [entry] : [];
 }
 
 function publicRosterCell(doc) {
@@ -1328,7 +1347,9 @@ function publicRosterCell(doc) {
     userId: String(doc.userId || ''),
     date: String(doc.date || ''),
     value: primary.value,
+    dutyType: primary.dutyType || '',
     shift: primary.shift,
+    period: primary.period || '',
     note: primary.note,
     entries,
   };
@@ -1399,7 +1420,7 @@ export async function setRosterCell(actor, body) {
   if (Array.isArray(body?.entries)) {
     for (const item of body.entries) {
       const entry = normalizeRosterEntry(item);
-      if (!entry) throw new Error('請選擇門市、休息或請假');
+      if (!entry) throw new Error('請選擇更類型：Do、Off 或 AL');
       entries.push(entry);
       if (entries.length > ROSTER_MAX_ENTRIES) throw new Error(`同一天最多 ${ROSTER_MAX_ENTRIES} 段`);
     }
@@ -1411,7 +1432,7 @@ export async function setRosterCell(actor, body) {
         shift: body?.shift,
         note: body?.note,
       });
-      if (!entry) throw new Error('請選擇門市、休息或請假');
+      if (!entry) throw new Error('請選擇更類型：Do、Off 或 AL');
       entries = [entry];
     }
   }
@@ -1424,9 +1445,22 @@ export async function setRosterCell(actor, body) {
   }
   const uid = String(target.id || target._id);
   const _id = `${uid}|${date}`;
+  const previous = await rosterCol().findOne({ _id });
+  await assertAlQuotaForRosterChange(target, date, previous, entries);
   if (!entries.length) {
     await rosterCol().deleteOne({ _id });
-    return { ok: true, userId: uid, date, value: null, shift: '', note: '', entries: [] };
+    return {
+      ok: true,
+      userId: uid,
+      date,
+      value: null,
+      dutyType: '',
+      shift: '',
+      period: '',
+      note: '',
+      entries: [],
+      quota: await quotaForUserDoc(target),
+    };
   }
   const primary = entries[0];
   await rosterCol().replaceOne(
@@ -1436,7 +1470,9 @@ export async function setRosterCell(actor, body) {
       userId: uid,
       date,
       value: primary.value,
+      dutyType: primary.dutyType || '',
       shift: primary.shift,
+      period: primary.period || '',
       note: primary.note,
       entries,
       updatedBy: String(actor.id || actor._id || ''),
@@ -1449,9 +1485,12 @@ export async function setRosterCell(actor, body) {
     userId: uid,
     date,
     value: primary.value,
+    dutyType: primary.dutyType || '',
     shift: primary.shift,
+    period: primary.period || '',
     note: primary.note,
     entries,
+    quota: await quotaForUserDoc(target),
   };
 }
 
@@ -1528,11 +1567,151 @@ function leaveYearEndExclusive(yearStart, hiredOn) {
   return clampYmd(start.y + 1, hired.mo, hired.d);
 }
 
+function normalizeLeavePeriod(raw) {
+  const period = String(raw || '').trim();
+  if (period === '上午' || period === 'AM' || period === 'am') return '上午';
+  if (period === '下午' || period === 'PM' || period === 'pm') return '下午';
+  return '全日';
+}
+
+function leavePeriodDays(period) {
+  return normalizeLeavePeriod(period) === '全日' ? 1 : 0.5;
+}
+
 function leaveBounds(doc) {
   const start = parseRosterDate(doc?.startDate || doc?.date);
   const end = parseRosterDate(doc?.endDate || doc?.startDate || doc?.date);
   if (!start || !end || end < start) return null;
-  return { start, end, days: inclusiveLeaveDays(start, end) };
+  const slots = leaveSlotsFromDoc(doc);
+  return { start, end, days: slots.length ? leaveDaysFromSlots(slots) : inclusiveLeaveDays(start, end) };
+}
+
+function leaveSlotsFromDoc(doc) {
+  if (Array.isArray(doc?.slots) && doc.slots.length) {
+    const out = [];
+    const seen = new Set();
+    for (const item of doc.slots) {
+      const date = parseRosterDate(item?.date);
+      if (!date || seen.has(date)) continue;
+      seen.add(date);
+      out.push({ date, period: normalizeLeavePeriod(item?.period) });
+    }
+    out.sort((a, b) => a.date.localeCompare(b.date));
+    if (out.length) return out;
+  }
+  const start = parseRosterDate(doc?.startDate || doc?.date);
+  const end = parseRosterDate(doc?.endDate || doc?.startDate || doc?.date);
+  if (!start || !end || end < start) return [];
+  return eachYmd(start, end).map((date) => ({ date, period: '全日' }));
+}
+
+function leaveDaysFromSlots(slots) {
+  return (slots || []).reduce((sum, slot) => sum + leavePeriodDays(slot?.period), 0);
+}
+
+function normalizeLeaveSlotsInput(body, startDate, endDate) {
+  if (Array.isArray(body?.slots) && body.slots.length) {
+    const slots = leaveSlotsFromDoc({ slots: body.slots, startDate, endDate });
+    if (!slots.length) throw new Error('請選擇日期段');
+    if (slots[0].date !== startDate || slots[slots.length - 1].date !== endDate) {
+      throw new Error('請假日期與開始／結束日期不一致');
+    }
+    const expected = eachYmd(startDate, endDate);
+    if (slots.length !== expected.length || slots.some((slot, idx) => slot.date !== expected[idx])) {
+      throw new Error('請假日期須連續');
+    }
+    return slots;
+  }
+  return eachYmd(startDate, endDate).map((date) => ({ date, period: '全日' }));
+}
+
+function rosterAlPortion(doc) {
+  const entries = rosterEntriesFromDoc(doc);
+  let al = 0;
+  let legacyLeave = false;
+  for (const entry of entries) {
+    if (entry.value === 'AL') al += leavePeriodDays(entry.period || '全日');
+    else if (entry.value === '請假') legacyLeave = true;
+  }
+  return { al: Math.min(1, al), legacyLeave };
+}
+
+function countLeaveQuotaUsed(leaves, rosterDocs, userId, yearStart, yearEnd, ignoreDate) {
+  const portions = new Map();
+  const approvedAnnual = new Set();
+  for (const doc of leaves || []) {
+    if (userId && String(doc.userId) !== String(userId)) continue;
+    if (String(doc.leaveType || '') !== '年假') continue;
+    if (doc.status !== '待審' && doc.status !== '已同意') continue;
+    for (const slot of leaveSlotsFromDoc(doc)) {
+      if (slot.date < yearStart || slot.date >= yearEnd) continue;
+      if (ignoreDate && slot.date === ignoreDate) continue;
+      if (doc.status === '已同意') approvedAnnual.add(slot.date);
+      const days = leavePeriodDays(slot.period);
+      portions.set(slot.date, Math.max(portions.get(slot.date) || 0, days));
+    }
+  }
+  for (const cell of rosterDocs || []) {
+    if (userId && String(cell.userId) !== String(userId)) continue;
+    const date = String(cell.date || '');
+    if (!date || date < yearStart || date >= yearEnd) continue;
+    if (ignoreDate && date === ignoreDate) continue;
+    const info = rosterAlPortion(cell);
+    let add = info.al;
+    if (!add && info.legacyLeave && approvedAnnual.has(date)) add = 1;
+    if (add) portions.set(date, Math.max(portions.get(date) || 0, add));
+  }
+  let used = 0;
+  for (const days of portions.values()) used += days;
+  return used;
+}
+
+async function loadLeaveQuotaContext(userId) {
+  const leaveQuery = {
+    leaveType: '年假',
+    status: { $in: ['待審', '已同意'] },
+  };
+  if (userId) leaveQuery.userId = String(userId);
+  const rosterQuery = {
+    $or: [
+      { value: { $in: ['AL', '請假'] } },
+      { dutyType: 'AL' },
+      { 'entries.value': { $in: ['AL', '請假'] } },
+      { 'entries.dutyType': 'AL' },
+    ],
+  };
+  if (userId) rosterQuery.userId = String(userId);
+  const [leaves, rosterDocs] = await Promise.all([
+    leaveRequestsCol().find(leaveQuery).toArray(),
+    rosterCol().find(rosterQuery).toArray(),
+  ]);
+  return { leaves, rosterDocs };
+}
+
+async function quotaForUserDoc(userDoc) {
+  const source = userDoc || {};
+  const userId = String(source.id || source._id || '');
+  const ctx = userId ? await loadLeaveQuotaContext(userId) : { leaves: [], rosterDocs: [] };
+  return attachLeaveQuota(publicUser(source), source, ctx.leaves, ctx.rosterDocs);
+}
+
+async function assertAlQuotaForRosterChange(userDoc, date, previous, entries) {
+  const nextPortion = rosterAlPortion({ entries, value: entries[0]?.value, dutyType: entries[0]?.dutyType, period: entries[0]?.period });
+  const prevPortion = rosterAlPortion(previous);
+  if (nextPortion.al <= prevPortion.al) return;
+  const hiredOn = parseRosterDate(userDoc?.hiredOn) || '';
+  if (!hiredOn) throw new Error('無法扣除假期額度：請先由主管在員工資料設定入職日期');
+  const annualLeaveDays = normalizeAnnualLeaveDays(userDoc?.annualLeaveDays);
+  const yearStart = leaveYearStart(hiredOn, date);
+  const yearEnd = yearStart ? leaveYearEndExclusive(yearStart, hiredOn) : '';
+  if (!yearStart || !yearEnd) throw new Error('無法扣除假期額度');
+  const userId = String(userDoc.id || userDoc._id || '');
+  const ctx = await loadLeaveQuotaContext(userId);
+  const used = countLeaveQuotaUsed(ctx.leaves, ctx.rosterDocs, userId, yearStart, yearEnd, date);
+  const remaining = annualLeaveDays - used;
+  if (nextPortion.al > remaining) {
+    throw new Error(`無法扣除假期額度，尚餘 ${Math.max(0, remaining)} 日`);
+  }
 }
 
 function monthBounds(key) {
@@ -1550,21 +1729,7 @@ function rangesOverlap(aStart, aEnd, bStart, bEnd) {
   return aStart <= bEnd && bStart <= aEnd;
 }
 
-function countAnnualLeaveDays(docs, startInclusive, endExclusive) {
-  let n = 0;
-  for (const doc of docs) {
-    if (String(doc.leaveType || '') !== '年假') continue;
-    if (doc.status !== '待審' && doc.status !== '已同意') continue;
-    const bounds = leaveBounds(doc);
-    if (!bounds) continue;
-    for (const day of eachYmd(bounds.start, bounds.end)) {
-      if (day >= startInclusive && day < endExclusive) n += 1;
-    }
-  }
-  return n;
-}
-
-function attachLeaveQuota(pub, userDoc, leaves) {
+function attachLeaveQuota(pub, userDoc, leaves, rosterDocs) {
   const hiredOn = parseRosterDate(userDoc?.hiredOn || pub?.hiredOn) || '';
   const annualLeaveDays = normalizeAnnualLeaveDays(
     userDoc?.annualLeaveDays != null ? userDoc.annualLeaveDays : pub?.annualLeaveDays
@@ -1573,13 +1738,15 @@ function attachLeaveQuota(pub, userDoc, leaves) {
   const yearStart = hiredOn ? leaveYearStart(hiredOn, today) : '';
   const yearEnd = yearStart ? leaveYearEndExclusive(yearStart, hiredOn) : '';
   const userId = String(userDoc?.id || userDoc?._id || pub?.id || '');
-  const mine = (leaves || []).filter((doc) => String(doc.userId) === userId);
-  const used = yearStart && yearEnd ? countAnnualLeaveDays(mine, yearStart, yearEnd) : 0;
+  const used = yearStart && yearEnd
+    ? countLeaveQuotaUsed(leaves, rosterDocs, userId, yearStart, yearEnd)
+    : 0;
+  const remaining = hiredOn ? Math.max(0, Math.round((annualLeaveDays - used) * 2) / 2) : null;
   return {
     ...pub,
     hiredOn,
     annualLeaveDays,
-    leaveRemaining: hiredOn ? Math.max(0, annualLeaveDays - used) : null,
+    leaveRemaining: remaining,
     leaveYearStart: yearStart || '',
     leaveYearEnd: yearEnd || '',
   };
@@ -1587,16 +1754,7 @@ function attachLeaveQuota(pub, userDoc, leaves) {
 
 async function actorLeaveQuota(actor) {
   const user = await getUserById(actor?.id || actor?._id);
-  const source = user || actor || {};
-  const userId = String(source.id || source._id || '');
-  const leaves = userId
-    ? await leaveRequestsCol().find({
-      userId,
-      leaveType: '年假',
-      status: { $in: ['待審', '已同意'] },
-    }).toArray()
-    : [];
-  return attachLeaveQuota(publicUser(source), source, leaves);
+  return quotaForUserDoc(user || actor || {});
 }
 
 let leaveIndexReady = false;
@@ -1624,6 +1782,7 @@ function publicLeave(doc) {
     startDate: bounds.start,
     endDate: bounds.end,
     days: bounds.days,
+    slots: leaveSlotsFromDoc(doc),
     leaveType: String(doc.leaveType || ''),
     note: String(doc.note || ''),
     status: String(doc.status || ''),
@@ -1660,8 +1819,11 @@ export async function createLeaveRequest(actor, body) {
   const endDate = parseRosterDate(body?.endDate || body?.startDate || body?.date);
   if (!startDate || !endDate) throw new Error('請選擇日期段');
   if (endDate < startDate) throw new Error('結束日期不能早於開始日期');
-  const days = inclusiveLeaveDays(startDate, endDate);
-  if (days < 1 || days > MAX_LEAVE_SPAN) throw new Error('請假天數須在 1 至 366 日');
+  const spanDays = inclusiveLeaveDays(startDate, endDate);
+  if (spanDays < 1 || spanDays > MAX_LEAVE_SPAN) throw new Error('請假天數須在 1 至 366 日');
+  const slots = normalizeLeaveSlotsInput(body, startDate, endDate);
+  const days = leaveDaysFromSlots(slots);
+  if (days < 0.5) throw new Error('請選擇請假日期');
   const leaveType = String(body?.leaveType || '').trim();
   if (!LEAVE_TYPES.has(leaveType)) throw new Error('請選擇假期類型');
   const userId = String(actor.id || actor._id || '');
@@ -1677,18 +1839,19 @@ export async function createLeaveRequest(actor, body) {
   }
   if (leaveType === '年假') {
     const quota = await actorLeaveQuota(actor);
-    if (!quota.hiredOn) throw new Error('請先由主管在員工資料設定入職日期');
+    if (!quota.hiredOn) throw new Error('無法扣除假期額度：請先由主管在員工資料設定入職日期');
+    const ctx = await loadLeaveQuotaContext(userId);
     const groups = new Map();
-    for (const day of eachYmd(startDate, endDate)) {
-      const yearStart = leaveYearStart(quota.hiredOn, day);
-      groups.set(yearStart, (groups.get(yearStart) || 0) + 1);
+    for (const slot of slots) {
+      const yearStart = leaveYearStart(quota.hiredOn, slot.date);
+      groups.set(yearStart, (groups.get(yearStart) || 0) + leavePeriodDays(slot.period));
     }
     for (const [yearStart, need] of groups) {
       const yearEnd = leaveYearEndExclusive(yearStart, quota.hiredOn);
-      const used = countAnnualLeaveDays(existing, yearStart, yearEnd);
-      const remaining = Math.max(0, quota.annualLeaveDays - used);
+      const used = countLeaveQuotaUsed(ctx.leaves, ctx.rosterDocs, userId, yearStart, yearEnd);
+      const remaining = quota.annualLeaveDays - used;
       if (need > remaining) {
-        throw new Error(`年假餘額不足，${yearStart} 起的年度尚餘 ${remaining} 日`);
+        throw new Error(`無法扣除假期額度，尚餘 ${Math.max(0, remaining)} 日`);
       }
     }
   }
@@ -1699,6 +1862,7 @@ export async function createLeaveRequest(actor, body) {
     startDate,
     endDate,
     days,
+    slots,
     leaveType,
     note: String(body?.note || '').trim().slice(0, 200),
     status: '待審',
@@ -1726,15 +1890,21 @@ export async function decideLeaveRequest(actor, id, body) {
   if (!doc) throw new Error('找不到這筆申請');
   if (doc.status !== '待審') throw new Error('這筆申請已經處理過');
   const span = leaveBounds(doc);
-  const dates = span ? eachYmd(span.start, span.end) : [];
+  const slots = leaveSlotsFromDoc(doc);
+  const dates = slots.map((slot) => slot.date);
+  const written = [];
   if (decision === '同意') {
-    if (!dates.length) throw new Error('這筆申請的日期無效');
-    for (const date of dates) {
-      await setRosterCell(actor, {
+    if (!slots.length) throw new Error('這筆申請的日期無效');
+    const annual = String(doc.leaveType || '') === '年假';
+    for (const slot of slots) {
+      const saved = await setRosterCell(actor, {
         userId: doc.userId,
-        date,
-        entries: [{ value: '請假', shift: '', note: '' }],
+        date: slot.date,
+        entries: [annual
+          ? { value: 'AL', dutyType: 'AL', period: slot.period, shift: '', note: String(doc.note || '') }
+          : { value: '請假', shift: '', note: String(doc.note || '') }],
       });
+      written.push(saved);
     }
   }
   await leaveRequestsCol().updateOne(
@@ -1749,27 +1919,22 @@ export async function decideLeaveRequest(actor, id, body) {
     }
   );
   const next = await leaveRequestsCol().findOne({ _id: oid });
-  const cells = decision === '同意'
-    ? dates.map((date) => ({
-      userId: String(doc.userId),
-      date,
-      value: '請假',
-      shift: '',
-      note: '',
-      entries: [{ value: '請假', shift: '', note: '' }],
-    }))
-    : [];
+  const cells = written.map((cell) => publicRosterCell({
+    userId: cell.userId,
+    date: cell.date,
+    value: cell.value,
+    dutyType: cell.dutyType,
+    shift: cell.shift,
+    period: cell.period,
+    note: cell.note,
+    entries: cell.entries,
+  })).filter(Boolean);
   const applicant = await getUserById(doc.userId);
-  const leaves = await leaveRequestsCol().find({
-    userId: String(doc.userId),
-    leaveType: '年假',
-    status: { $in: ['待審', '已同意'] },
-  }).toArray();
   return {
     request: publicLeave(next),
     cells,
     cell: cells[0] || null,
-    quota: applicant ? attachLeaveQuota(publicUser(applicant), applicant, leaves) : null,
+    quota: applicant ? await quotaForUserDoc(applicant) : null,
   };
 }
 
@@ -2066,7 +2231,7 @@ export async function createUser(input) {
   });
   if (!doc) throw new Error('Invalid user');
   await usersCol().insertOne(doc);
-  return attachLeaveQuota(publicUser(doc), doc, []);
+  return quotaForUserDoc(doc);
 }
 
 /**
@@ -2198,21 +2363,11 @@ export async function updateUserProfile(actor, id, input = {}) {
     if (!isAdminAccount(existing) && curPhone && normalized !== curPhone) {
       await changeUserPhone(curPhone, normalized);
       const moved = await getUserById(normalized);
-      const movedLeaves = await leaveRequestsCol().find({
-        userId: String(moved.id || moved._id),
-        leaveType: '年假',
-        status: { $in: ['待審', '已同意'] },
-      }).toArray();
-      return attachLeaveQuota(publicUser(moved), moved, movedLeaves);
+      return quotaForUserDoc(moved);
     }
   }
   const updated = await getUserById(existing.id || existing._id);
-  const leaves = await leaveRequestsCol().find({
-    userId: String(updated.id || updated._id),
-    leaveType: '年假',
-    status: { $in: ['待審', '已同意'] },
-  }).toArray();
-  return attachLeaveQuota(publicUser(updated), updated, leaves);
+  return quotaForUserDoc(updated);
 }
 
 export async function getProjectsState() {
