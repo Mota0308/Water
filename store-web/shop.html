@@ -11,12 +11,19 @@
     header { position:sticky; top:0; z-index:5; display:flex; gap:12px; align-items:center; padding:14px 20px; background:#fff; border-bottom:1px solid var(--line); }
     header h1 { margin:0; font-size:18px; }
     header input, select, button, textarea { font:inherit; }
+    button { -webkit-tap-highlight-color:transparent; touch-action:manipulation; transition:transform .12s ease, filter .12s ease, background-color .12s ease; }
+    button:not(:disabled):active { transform:translateY(1px) scale(.97); filter:brightness(.88); }
+    button:disabled { opacity:.55; cursor:not-allowed; transform:none; filter:none; }
+    button.is-busy { cursor:wait; opacity:.72; }
+    @media (prefers-reduced-motion: reduce) { button { transition:none; transform:none !important; } }
     #q { flex:1; min-width:140px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
     #cartBtn { border:0; background:var(--accent); color:#fff; border-radius:999px; padding:10px 16px; cursor:pointer; }
     main { max-width:1100px; margin:0 auto; padding:18px; }
     .cats { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
     .cats button { border:1px solid var(--line); background:#fff; border-radius:999px; padding:7px 12px; cursor:pointer; }
     .cats button.on { background:#142033; color:#fff; border-color:#142033; }
+    .cats button:active { background:#e8eef6; }
+    .cats button.on:active { background:#0b1524; }
     .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:14px; }
     .card { background:var(--card); border:1px solid var(--line); border-radius:16px; overflow:hidden; display:flex; flex-direction:column; }
     .ph { height:160px; background:#e8eef6; display:grid; place-items:center; color:#8aa; font-size:13px; }
@@ -29,6 +36,7 @@
     .was { margin-left:6px; color:#98a; font-size:13px; text-decoration:line-through; font-weight:500; }
     .add { margin-top:auto; border:0; background:#142033; color:#fff; border-radius:10px; padding:9px 12px; cursor:pointer; }
     .add:disabled { background:#c5ced8; cursor:not-allowed; }
+    .add.added { background:#0f6e56; }
     .mask { position:fixed; inset:0; background:rgba(16,24,40,.45); display:none; }
     .mask.open { display:block; }
     aside { position:fixed; top:0; right:0; width:min(420px,100%); height:100%; background:#fff; padding:18px; overflow:auto; box-shadow:-8px 0 30px rgba(0,0,0,.08); }

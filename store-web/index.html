@@ -68,6 +68,7 @@
     padding:10px 12px;
   }
   .side-l1-btn:hover { background:#d5dee3; }
+  .side-l1-btn:active { background:#c5d0d6; }
   .side-l1-btn.open { background:#cfd8dc; }
   .side-l1-body { padding:4px 6px 8px; background:#eceff1; }
   .side-l2 { margin:4px 0; }
@@ -76,6 +77,7 @@
     padding:8px 10px; border-radius:8px;
   }
   .side-l2-btn:hover { background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.06); }
+  .side-l2-btn:active { background:#cfd8dc; }
   .side-l2-btn.open, .side-l2-btn.active-mod {
     background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.08);
   }
@@ -92,11 +94,13 @@
     box-shadow:none;
   }
   .side-link:hover { background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.06); }
+  .side-link:active { background:#cfd8dc; }
   .side-link.active {
     background:#37474f; color:#fff; font-weight:600;
     box-shadow:0 2px 8px rgba(55,71,79,.28);
   }
   .side-link.active:hover { background:#455a64; }
+  .side-link.active:active { background:#263238; }
   .side-chevron { font-size:11px; opacity:.7; flex-shrink:0; }
   .app-main { flex:1; min-width:0; background:#f0f2f5; }
   .sidebar-backdrop {
@@ -390,6 +394,7 @@
   .roster-name { position:sticky; left:0; z-index:2; min-width:108px; max-width:140px; background:#fff; text-align:left; }
   .roster-name.roster-hide { cursor:pointer; }
   .roster-name.roster-hide:hover { background:#f3f6fb; }
+  .roster-name.roster-hide:active { background:#dce7f5; }
   .roster-hidden-panel { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:0 0 10px; }
   .roster-table thead th.roster-name { z-index:3; background:#f7f9fc; }
   .roster-cell { text-align:center; font-size:12px; font-weight:bold; padding:6px 4px; min-width:100px; min-height:44px; line-height:1.2; vertical-align:top; }
@@ -419,6 +424,7 @@
   .roster-cell.editable { cursor:pointer; }
   .roster-plus { color:#90a4ae; font-weight:normal; }
   .roster-cell.editable:hover { outline:2px solid #90caf9; outline-offset:-2px; }
+  .roster-cell.editable:active { outline:2px solid #1565c0; outline-offset:-2px; filter:brightness(.94); }
   .roster-weekend { background:#fafafa; }
   .roster-today { box-shadow:inset 0 0 0 2px #1565c0; }
   .roster-mine .roster-name { background:#e3f2fd; }
@@ -433,6 +439,7 @@
   .leave-cal-week, .leave-cal-grid { display:grid; grid-template-columns:repeat(7, 1fr); gap:4px; }
   .leave-cal-week { margin-bottom:4px; text-align:center; font-size:12px; color:#666; }
   .leave-cal-day { min-height:52px; border:1px solid #e6ebf2; border-radius:6px; background:#fff; padding:4px; cursor:pointer; text-align:center; }
+  .leave-cal-day:not(.empty):active { background:#e3f2fd; border-color:#90caf9; }
   .leave-cal-day.empty { border-color:transparent; background:transparent; cursor:default; }
   .leave-cal-day.weekend { background:#fafafa; }
   .leave-cal-day.in-range, .leave-cal-day.start { background:#fce4ec; border-color:#f8bbd0; }
@@ -447,6 +454,9 @@
   .hold-bar input { width:180px; margin:0; }
   tr.clickable { cursor:pointer; }
   tr.clickable:hover { background:#f5f8fc; }
+  tr.clickable:active { background:#d9e7f6; }
+  [data-call]:not(button):not(.btn) { cursor:pointer; }
+  [data-call]:not(button):not(.btn):active { filter:brightness(.94); }
 
   label { display:block; font-size:13px; color:#555; margin:10px 0 4px; }
   input[type=text],input[type=password],input[type=date],select,textarea {
@@ -472,8 +482,13 @@
     filter: brightness(1.05);
   }
   button:not(:disabled):active, .btn:not(:disabled):active, a.btn:active {
-    transform: translateY(1px) scale(.97);
-    filter: brightness(.93);
+    transform: translateY(1px) scale(.96);
+    filter: brightness(.86);
+  }
+  button.is-busy, .btn.is-busy {
+    opacity: .72;
+    cursor: wait;
+    pointer-events: none;
   }
   button:focus-visible, .btn:focus-visible, a.btn:focus-visible {
     outline: 2px solid #1565c0;
@@ -512,6 +527,24 @@
       transform: none !important;
     }
   }
+  @media (hover: none) {
+    button:not(:disabled):hover, .btn:not(:disabled):hover, a.btn:hover { filter: none; }
+    .btn:not(:disabled):hover {
+      box-shadow: 0 1px 0 rgba(255,255,255,.12) inset, 0 1px 2px rgba(0,0,0,.14), 0 3px 8px rgba(0,0,0,.12);
+      transform: none;
+    }
+    .side-l1-btn:hover { background:#dfe7eb; }
+    .side-l1-btn.open:hover { background:#cfd8dc; }
+    .side-l2-btn:hover { background:transparent; box-shadow:none; }
+    .side-l2-btn.open:hover, .side-l2-btn.active-mod:hover { background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.08); }
+    .side-link:hover { background:transparent; box-shadow:none; }
+    .side-link.active:hover { background:#37474f; }
+    .tabs button:hover { color:#666; background:none; }
+    .tabs button.active:hover { color:#37474f; }
+    tr.clickable:hover { background:transparent; }
+    .roster-cell.editable:hover { outline:none; }
+    .stage-head:hover { background:transparent; }
+  }
 
   .filters { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
   .filters select, .filters input { width:auto; min-width:120px; font-size:13px; padding:7px 8px; }
@@ -547,6 +580,7 @@
   .stage { border:1px solid #e5e9f0; border-radius:10px; margin-bottom:10px; overflow:hidden; }
   .stage-head { display:flex; align-items:center; gap:10px; padding:12px; cursor:pointer; flex-wrap:wrap; }
   .stage-head:hover { background:#f7f9fc; }
+  .stage-head:active { background:#e3eaf3; }
   .stage-num { width:28px; height:28px; min-width:28px; border-radius:50%; background:#eceff1; color:#666; display:flex; align-items:center; justify-content:center; font-weight:bold; font-size:13px; }
   .stage-num.done { background:#2e7d32; color:#fff; }
   .stage-num.current { background:#1565c0; color:#fff; }
@@ -577,7 +611,9 @@
   .tabs button { border:none; background:none; padding:9px 14px; cursor:pointer; font-size:14px; color:#666; white-space:nowrap; border-bottom:3px solid transparent; border-radius:6px 6px 0 0; }
   .tabs button:hover { color:#37474f; background:#f5f7fa; }
   .tabs button.active { color:#37474f; font-weight:bold; border-bottom-color:#37474f; background:transparent; }
-  .tabs button:active { transform: translateY(1px) scale(.98); }
+  .tabs button:active { background:#e3eaf2; transform: translateY(1px) scale(.98); }
+  .view-toggle button:active { background:#e3eaf2; }
+  .view-toggle button.active:active { background:#1b2429; }
 
   /* 登入 */
   .login-wrap { max-width:400px; margin:40px auto; padding:0 16px; }

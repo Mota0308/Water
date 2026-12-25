@@ -12,6 +12,24 @@ function saveCart(rows) {
   renderCartButton();
   renderLines();
 }
+function flashAdded(button) {
+  renderCartButton();
+  const cartBtn = document.getElementById('cartBtn');
+  const n = cart().reduce((s, r) => s + r.qty, 0);
+  if (cartBtn) cartBtn.textContent = '已加入 · 購物車 (' + n + ')';
+  clearTimeout(state.flashTimer);
+  state.flashTimer = setTimeout(renderCartButton, 900);
+  if (!button || button.disabled) return;
+  const label = button.textContent;
+  button.classList.add('added');
+  button.textContent = '已加入';
+  clearTimeout(button._addedTimer);
+  button._addedTimer = setTimeout(() => {
+    if (!button.isConnected) return;
+    button.classList.remove('added');
+    button.textContent = label === '已加入' ? '加入購物車' : label;
+  }, 900);
+}
 function renderCartButton() {
   const n = cart().reduce((s, r) => s + r.qty, 0);
   document.getElementById('cartBtn').textContent = `購物車 (${n})`;
@@ -93,6 +111,7 @@ document.getElementById('grid').addEventListener('click', (e) => {
   if (hit) hit.qty = Math.min(p.stock, hit.qty + 1);
   else rows.push({ id: p.id, name: p.name, size: p.size, price: p.price, qty: 1 });
   saveCart(rows);
+  flashAdded(e.target);
 });
 document.getElementById('cats').addEventListener('click', (e) => {
   const cat = e.target?.dataset?.cat;
@@ -127,6 +146,11 @@ document.getElementById('lines').addEventListener('click', (e) => {
 document.getElementById('fulfillment').onchange = renderLines;
 document.getElementById('place').onclick = async () => {
   const msg = document.getElementById('msg');
+  const place = document.getElementById('place');
+  if (place.disabled) return;
+  place.disabled = true;
+  place.classList.add('is-busy');
+  place.textContent = '提交中…';
   msg.textContent = '提交中…';
   try {
     const res = await fetch('/api/shop/orders', {
@@ -147,6 +171,10 @@ document.getElementById('place').onclick = async () => {
     msg.textContent = `訂單已提交：${data.order.id}，合計 ${money(data.order.total)}。付款與出貨稍後由店員跟進。`;
   } catch (err) {
     msg.textContent = String(err.message || err);
+  } finally {
+    place.disabled = false;
+    place.classList.remove('is-busy');
+    place.textContent = '提交訂單';
   }
 };
 
@@ -284,6 +312,7 @@ function renderPublished(page) {
           if (hit) hit.qty = Math.min(product.stock, hit.qty + 1);
           else rows.push({ id: product.id, name: product.name, size: product.size, price: product.price, qty: 1 });
           saveCart(rows);
+          flashAdded();
           document.getElementById('mask').classList.add('open');
         };
       }

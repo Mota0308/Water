@@ -1386,11 +1386,33 @@ function bindMailboxDelegates(){
     });
   }
 }
+function holdBusy(el, result){
+  if(!el || !result || typeof result.then !== 'function') return result;
+  const btn = (el.tagName==='BUTTON' || (el.classList && el.classList.contains('btn'))) ? el : (el.closest ? el.closest('button, .btn') : null);
+  if(!btn || btn.dataset.busy==='1') return result;
+  const prev = btn.textContent;
+  const swapText = btn.tagName==='BUTTON' && !btn.querySelector('*') && prev && prev.length <= 16;
+  btn.dataset.busy = '1';
+  btn.classList.add('is-busy');
+  btn.setAttribute('aria-busy', 'true');
+  if(swapText) btn.textContent = '處理中…';
+  return Promise.resolve(result).finally(function(){
+    if(!btn.isConnected) return;
+    btn.dataset.busy = '';
+    btn.classList.remove('is-busy');
+    btn.removeAttribute('aria-busy');
+    if(swapText) btn.textContent = prev;
+  });
+}
 function bindStaticChrome(){
   if(document.body.dataset.chromeBound==='1') return;
   document.body.dataset.chromeBound = '1';
+  document.addEventListener('touchstart', function(){}, {passive:true});
   const loginBtn = document.getElementById('btn-login');
-  if(loginBtn) loginBtn.addEventListener('click', function(){ doLogin(); });
+  if(loginBtn) loginBtn.addEventListener('click', function(){
+    if(loginBtn.dataset.busy==='1') return;
+    holdBusy(loginBtn, doLogin());
+  });
   const logoutBtn = document.getElementById('btn-logout');
   if(logoutBtn) logoutBtn.addEventListener('click', function(){ logout(); });
   const mailboxBtn = document.getElementById('mailbox-btn');
@@ -1416,7 +1438,7 @@ function bindStaticChrome(){
     if(action==='apply-update'){ applyAppUpdate(); return; }
     if(action==='close-modal'){ closeModal(); return; }
     if(action==='submit-transfer-apply-cart'){
-      submitTransferApplyCart();
+      holdBusy(actionEl, submitTransferApplyCart());
       return;
     }
     if(action==='tf-apply-add-cart'){
@@ -1447,8 +1469,8 @@ function bindStaticChrome(){
         return;
       }
     }
-    if(action==='submit-transfer-product'){ submitTransferProduct(); return; }
-    if(action==='submit-transfer-product-edit'){ submitTransferProductEdit(); return; }
+    if(action==='submit-transfer-product'){ holdBusy(actionEl, submitTransferProduct()); return; }
+    if(action==='submit-transfer-product-edit'){ holdBusy(actionEl, submitTransferProductEdit()); return; }
     if(action==='confirm-push-read'){
       const nid = actionEl.getAttribute('data-nid');
       if(nid) askConfirmPushRead(nid);
@@ -1456,13 +1478,13 @@ function bindStaticChrome(){
     }
     if(action==='submit-push-end'){
       const nid = actionEl.getAttribute('data-nid');
-      if(nid) submitPushEnd(nid);
+      if(nid) holdBusy(actionEl, submitPushEnd(nid));
       return;
     }
-    if(action==='submit-push-publish'){ closeModal(); sendPushNotification(); return; }
+    if(action==='submit-push-publish'){ closeModal(); holdBusy(actionEl, sendPushNotification()); return; }
     if(action==='submit-transfer-stock'){
       const pid = actionEl.getAttribute('data-pid');
-      if(pid!=null) submitTransferStockEdit(pid);
+      if(pid!=null) holdBusy(actionEl, submitTransferStockEdit(pid));
       return;
     }
     const callEl = t.closest('[data-call]');
@@ -1470,6 +1492,7 @@ function bindStaticChrome(){
       const fnName = callEl.getAttribute('data-call') || '';
       const fn = typeof window[fnName] === 'function' ? window[fnName] : null;
       if(!fn) return;
+      if((callEl.tagName==='BUTTON' || callEl.classList.contains('btn')) && (callEl.dataset.busy==='1' || callEl.disabled)) return;
       const args = [];
       for(let i = 0; i < 8; i++){
         const raw = callEl.getAttribute('data-arg' + i);
@@ -1480,7 +1503,7 @@ function bindStaticChrome(){
         else args.push(raw);
       }
       e.preventDefault();
-      try{ fn.apply(null, args); }catch(err){ console.error(fnName, err); }
+      try{ holdBusy(callEl, fn.apply(null, args)); }catch(err){ console.error(fnName, err); }
       return;
     }
   });

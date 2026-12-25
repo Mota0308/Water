@@ -806,6 +806,8 @@ window.addEventListener('pointerdown', (ev) => {
 document.getElementById('preview').onclick = () => {
   preview = !preview;
   document.body.classList.toggle('preview', preview);
+  document.getElementById('preview').textContent = preview ? '離開預覽' : '預覽';
+  document.getElementById('msg').textContent = preview ? '預覽中' : '';
   renderAll();
 };
 document.getElementById('export').onclick = () => {
@@ -817,7 +819,16 @@ document.getElementById('export').onclick = () => {
 };
 async function persist(publish, silent) {
   const msg = document.getElementById('msg');
-  if (!silent) msg.textContent = publish ? '發布中…' : '儲存中…';
+  const saveBtn = document.getElementById('save');
+  const pubBtn = document.getElementById('publish');
+  if (!silent) {
+    if (saveBtn.disabled || pubBtn.disabled) return;
+    saveBtn.disabled = true;
+    pubBtn.disabled = true;
+    saveBtn.textContent = publish ? '儲存草稿' : '儲存中…';
+    pubBtn.textContent = publish ? '發布中…' : '發布';
+    msg.textContent = publish ? '發布中…' : '儲存中…';
+  }
   try {
     const data = await api('/api/shop/canvas', { method: 'POST', body: JSON.stringify({ ...meta, isHome: meta.slug === 'site-chrome' ? false : !!meta.isHome, draft: page, publish }) });
     meta = { id: data.page.id, slug: data.page.slug, isHome: data.page.isHome };
@@ -827,6 +838,14 @@ async function persist(publish, silent) {
     else msg.textContent = '已自動儲存';
     renderAll();
   } catch (err) { msg.textContent = err.message; }
+  finally {
+    if (!silent) {
+      saveBtn.disabled = false;
+      pubBtn.disabled = false;
+      saveBtn.textContent = '儲存草稿';
+      pubBtn.textContent = '發布';
+    }
+  }
 }
 async function loadSlug(slug) {
   const data = await api('/api/shop/canvas?slug=' + encodeURIComponent(slug || 'home'));
@@ -898,7 +917,17 @@ document.getElementById('chrome').onclick = async () => {
 window.addEventListener('keydown', (ev) => {
   const tag = document.activeElement?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
-  if (ev.key === 'Escape') { selected = null; mountChrome(); renderLayers(); renderInspector(); }
+  if (ev.key === 'Escape') {
+    if (preview) {
+      preview = false;
+      document.body.classList.remove('preview');
+      document.getElementById('preview').textContent = '預覽';
+      document.getElementById('msg').textContent = '';
+      renderAll();
+      return;
+    }
+    selected = null; mountChrome(); renderLayers(); renderInspector();
+  }
   if (ev.key === 'Delete' || ev.key === 'Backspace') document.getElementById('del').onclick();
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); document.getElementById('undo').onclick(); }
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'y') { ev.preventDefault(); document.getElementById('redo').onclick(); }

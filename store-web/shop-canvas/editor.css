@@ -15,9 +15,25 @@ button, header a, .page-row, .lib button {
   padding: 7px 12px;
   cursor: pointer;
   text-decoration: none;
-  transition: background .16s ease, color .16s ease, box-shadow .16s ease;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: background .12s ease, color .12s ease, box-shadow .12s ease, transform .12s ease, filter .12s ease;
 }
 button:hover, header a:hover, .lib button:hover, .page-row:hover { background: #e6edf5; }
+button:active, header a:active, .lib button:active, .page-row:active, .tree-name:active, .tree-link:active, .menu button:active, .layer:active {
+  transform: translateY(1px) scale(.97);
+  filter: brightness(.9);
+}
+button:disabled { opacity: .6; cursor: wait; transform: none; filter: none; }
+button:focus-visible, header a:focus-visible { outline: 2px solid #1d6b57; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  button, header a, .page-row, .lib button, .tree-name, .tree-link, .menu button, .layer { transition: none; transform: none !important; }
+}
+@media (hover: none) {
+  button:hover, header a:hover, .lib button:hover, .page-row:hover { background: #f3f6fa; }
+  header button.on:hover, .page-row.on:hover, header button.primary:hover { background: #1d6b57; color: #fff; }
+  .tree-name:hover, .tree-link:hover, .menu button:hover { background: transparent; }
+}
 header {
   position: sticky; top: 0; z-index: 20;
   min-height: 58px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
@@ -35,6 +51,7 @@ aside h3 { margin: 14px 0 8px; font-size: 12px; letter-spacing: .04em; color: #7
 #canvas { margin: 0 auto; border-radius: 4px; box-shadow: 0 18px 50px rgba(20,32,51,.1); background: #fff; }
 .block { position: absolute; box-sizing: border-box; overflow: hidden; transition: outline-color .16s ease, box-shadow .16s ease; }
 .block.on { outline: 1.5px solid #1d6b57; box-shadow: 0 8px 24px rgba(29,107,87,.12); }
+.block:active { outline: 1.5px solid #185a49; }
 .block.locked.on { outline: 1.5px dashed #c47a3a; box-shadow: none; }
 .handle { position: absolute; width: 9px; height: 9px; background: #fff; border: 1.5px solid #1d6b57; border-radius: 50%; z-index: 6; box-shadow: 0 1px 4px rgba(20,32,51,.16); }
 .guide-v, .guide-h { position: absolute; background: rgba(29,107,87,.55); pointer-events: none; z-index: 4; }
@@ -49,6 +66,7 @@ aside h3 { margin: 14px 0 8px; font-size: 12px; letter-spacing: .04em; color: #7
 .tree-head button { width: 28px; height: 28px; padding: 0; border-radius: 8px; }
 .tree-row { display: flex; align-items: center; gap: 4px; margin: 2px 0; border-radius: 8px; }
 .tree-row.on { background: #e7f4ef; }
+.tree-row:active, .tree-row.on:active { background: #cfe8de; }
 .tree-name { flex: 1; text-align: left; background: transparent; border-radius: 8px; padding: 7px 8px; }
 .tree-link { padding: 4px 8px; background: transparent; color: #1d6b57; font-size: 12px; }
 .tree-move { width: 24px; color: #98a2b3; cursor: grab; user-select: none; text-align: center; }
@@ -75,4 +93,5 @@ body.preview #canvas { margin: 0; box-shadow: none; }
 .menu { position: fixed; z-index: 40; min-width: 180px; background: #fff; border: 0; border-radius: 14px; box-shadow: 0 16px 40px rgba(20,32,51,.14); padding: 6px; }
 .menu button { display: block; width: 100%; text-align: left; border-radius: 10px; background: transparent; }
 .menu button:hover { background: #e7f4ef; }
+.menu button:active { background: #cfe8de; }
 .type-menu:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; min-width: 240px; }
