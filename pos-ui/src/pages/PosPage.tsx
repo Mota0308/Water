@@ -78,38 +78,6 @@ type PosProductGroup = {
   items: PosProduct[]
 }
 
-function productGroupId(p: PosProduct) {
-  return String(p.transferProductId || p.name || p.id)
-}
-
-function groupPosProducts(products: PosProduct[]): PosProductGroup[] {
-  const map = new Map<string, PosProductGroup>()
-  for (const product of products) {
-    if (product.active === false) continue
-    const id = productGroupId(product)
-    const current = map.get(id) || {
-      id,
-      name: product.name,
-      color: product.color || '',
-      brand: product.brand || '',
-      category: product.category || '',
-      imageUrl: product.imageUrl || '',
-      imageFileId: product.imageFileId || '',
-      items: [],
-    }
-    current.items.push(product)
-    if (!current.imageFileId && product.imageFileId) current.imageFileId = product.imageFileId
-    if (!current.imageUrl && product.imageUrl) current.imageUrl = product.imageUrl
-    if (!current.color && product.color) current.color = product.color
-    if (!current.brand && product.brand) current.brand = product.brand
-    map.set(id, current)
-  }
-  return Array.from(map.values()).map((group) => {
-    group.items.sort((a, b) => compareProductSizes(a.size, b.size))
-    return group
-  })
-}
-
 function groupThumbSrc(group: { imageFileId?: string; imageUrl?: string }) {
   if (group.imageFileId) return fileUrl(group.imageFileId)
   return group.imageUrl || ''
@@ -193,10 +161,18 @@ export function PosPage() {
   const barcodeRef = useRef<HTMLInputElement>(null)
   const { store, stores } = usePosStore()
   const [loading, setLoading] = useState(true)
+  const [pageLoading, setPageLoading] = useState(false)
   const [error, setError] = useState('')
   const [products, setProducts] = useState<PosProduct[]>([])
+  const [groups, setGroups] = useState<PosProductGroup[]>([])
+  const [productTotal, setProductTotal] = useState(0)
+  const [productPageCount, setProductPageCount] = useState(1)
   const [searchQuery, setSearchQuery] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
   const [productPage, setProductPage] = useState(1)
+  const [reloadToken, setReloadToken] = useState(0)
+  const [knownTick, setKnownTick] = useState(0)
+  const knownProductsRef = useRef(new Map<string, PosProduct>())
   const [barcodeInput, setBarcodeInput] = useState('')
   const [cart, setCart] = useState<PosCartLine[]>([])
   const prevStoreRef = useRef(store)
@@ -232,12 +208,31 @@ export function PosPage() {
   )
   const [activePromotions, setActivePromotions] = useState<BundlePromotion[]>([])
 
+  const rememberProducts = useCallback((list: PosProduct[]) => {
+    if (!list.length) return
+    for (const product of list) knownProductsRef.current.set(product.id, product)
+    setKnownTick((n) => n + 1)
+  }, [])
+
+  const rememberIds = useCallback(
+    async (ids: string[]) => {
+      const missing = [...new Set(ids.map((id) => String(id || '').trim()).filter(Boolean))].filter(
+        (id) => !knownProductsRef.current.has(id),
+      )
+      if (!missing.length) return
+      const res = await apiJson<{ products: PosProduct[] }>(
+        `/api/pos/products?ids=${encodeURIComponent(missing.slice(0, 200).join(','))}`,
+      )
+      rememberProducts(res.products || [])
+    },
+    [rememberProducts],
+  )
+
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const [prods, pts, promos] = await Promise.all([
-        apiJson<{ products: PosProduct[]; stores: string[] }>('/api/pos/products'),
+      const [pts, promos] = await Promise.all([
         apiJson<{ settings: PointsSettings }>('/api/pos/points-settings').catch(() => ({
           settings: { pointsPerDollar: 1, redeemEnabled: true },
         })),
@@ -245,12 +240,10 @@ export function PosPage() {
           promotions: [],
         })),
       ])
-      setProducts(prods.products || [])
       if (pts.settings) setPointsSettings(pts.settings)
       setActivePromotions(promos.promotions || [])
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
-    } finally {
       setLoading(false)
     }
   }, [])
@@ -259,6 +252,57 @@ export function PosPage() {
     void load()
     barcodeRef.current?.focus()
   }, [load])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(searchQuery.trim()), 250)
+    return () => window.clearTimeout(timer)
+  }, [searchQuery])
+
+  useEffect(() => {
+    setProductPage(1)
+  }, [debouncedQuery])
+
+  useEffect(() => {
+    let cancelled = false
+    setPageLoading(true)
+    void (async () => {
+      try {
+        const params = new URLSearchParams({ page: String(productPage) })
+        if (debouncedQuery) params.set('q', debouncedQuery)
+        const res = await apiJson<{
+          groups?: PosProductGroup[]
+          products?: PosProduct[]
+          total?: number
+          page?: number
+          pageCount?: number
+        }>(`/api/pos/products?${params.toString()}`)
+        if (cancelled) return
+        const nextProducts = res.products || []
+        rememberProducts(nextProducts)
+        setProducts(nextProducts)
+        setGroups(
+          (res.groups || []).map((group) => ({
+            ...group,
+            items: [...(group.items || [])].sort((a, b) => compareProductSizes(a.size, b.size)),
+          })),
+        )
+        setProductTotal(Number(res.total) || 0)
+        setProductPageCount(Math.max(1, Number(res.pageCount) || 1))
+        if (res.page && res.page !== productPage) setProductPage(res.page)
+        setError('')
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e))
+      } finally {
+        if (!cancelled) {
+          setPageLoading(false)
+          setLoading(false)
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [productPage, debouncedQuery, reloadToken, rememberProducts])
 
   useEffect(() => {
     if (!store) return
@@ -292,6 +336,7 @@ export function PosPage() {
         setPointsToRedeem(saved.pointsToRedeem)
         setRemark(saved.remark)
         setActiveDraftId(saved.activeDraftId)
+        void rememberIds((saved.cart || []).map((line) => line.productId))
         return
       }
     }
@@ -317,6 +362,7 @@ export function PosPage() {
     remark,
     pointsToRedeem,
     activeDraftId,
+    rememberIds,
   ])
 
   const loadDrafts = useCallback(async (targetStore: string) => {
@@ -360,38 +406,15 @@ export function PosPage() {
     setDiscountInput(discountInputFromRate(member?.pricing?.rate))
   }, [member?.id, member?.pricing?.rate])
 
-  const grouped = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase()
-    const active = products.filter((p) => p.active !== false)
-    const matchedIds = new Set(
-      active
-        .filter((p) => {
-          if (!q) return true
-          return (
-            p.name.toLowerCase().includes(q) ||
-            String(p.sku).toLowerCase().includes(q) ||
-            String(p.size).toLowerCase().includes(q) ||
-            String(p.color || '').toLowerCase().includes(q) ||
-            String(p.brand || '').toLowerCase().includes(q) ||
-            String(p.transferProductId || '')
-              .toLowerCase()
-              .includes(q)
-          )
-        })
-        .map(productGroupId),
-    )
-    return groupPosProducts(active.filter((p) => matchedIds.has(productGroupId(p))))
-  }, [products, searchQuery])
-
-  const productPageCount = Math.max(1, Math.ceil(grouped.length / 20))
+  const grouped = groups
   const safeProductPage = Math.min(productPage, productPageCount)
-  const pagedGroups = grouped.slice((safeProductPage - 1) * 20, safeProductPage * 20)
+  const pagedGroups = groups
 
-  useEffect(() => {
-    setProductPage(1)
-  }, [searchQuery])
-
-  const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
+  const productById = useMemo(() => {
+    const map = new Map(knownProductsRef.current)
+    for (const product of products) map.set(product.id, product)
+    return map
+  }, [products, knownTick])
   const discountParsed = useMemo(() => parseDiscountInput(discountInput), [discountInput])
   const salePricing = useMemo(() => {
     if (!discountParsed.ok) return member?.pricing || null
@@ -481,24 +504,30 @@ export function PosPage() {
     return true
   }
 
-  const handleBarcode = (e: React.FormEvent) => {
+  const handleBarcode = async (e: React.FormEvent) => {
     e.preventDefault()
     const code = barcodeInput.trim()
     if (!code) return
-    const hit =
-      products.find((p) => String(p.sku).toLowerCase() === code.toLowerCase()) ||
-      products.find((p) => String(p.sku).toLowerCase().includes(code.toLowerCase()))
-    if (!hit || hit.active === false) {
-      toast.error('找不到商品，請檢查條碼／SKU')
-    } else if (addProduct(hit)) {
-      toast.success(`已加入：${hit.name} ${hit.size}`)
+    try {
+      const res = await apiJson<{ product: PosProduct | null }>(
+        `/api/pos/products?code=${encodeURIComponent(code)}`,
+      )
+      const hit = res.product
+      if (!hit || hit.active === false) {
+        toast.error('找不到商品，請檢查條碼／SKU')
+      } else {
+        rememberProducts([hit])
+        if (addProduct(hit)) toast.success(`已加入：${hit.name} ${hit.size}`)
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
     }
     setBarcodeInput('')
     barcodeRef.current?.focus()
   }
 
   const updateQty = (productId: string, delta: number) => {
-    const p = products.find((x) => x.id === productId)
+    const p = productById.get(productId)
     setCart((prev) =>
       prev
         .map((line) => {
@@ -689,6 +718,11 @@ export function PosPage() {
 
   const restoreDraft = async (draft: PosDraft) => {
     if (cart.length && !confirm('恢復草稿會覆蓋目前購物車，確定繼續？')) return
+    try {
+      await rememberIds((draft.items || []).map((item) => item.productId))
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e))
+    }
     setCart(
       (draft.items || []).map((item) => ({
         productId: item.productId,
@@ -770,6 +804,7 @@ export function PosPage() {
     setRemark('')
     setShowPayDialog(false)
     setOnlinePay(null)
+    setReloadToken((n) => n + 1)
     await load()
     await loadDrafts(store)
     if (tx?.id) navigate(`/receipt/${encodeURIComponent(tx.id)}`)
@@ -824,6 +859,7 @@ export function PosPage() {
       await finishPaid(res.transaction, '結帳成功')
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))
+      setReloadToken((n) => n + 1)
       await load()
     } finally {
       setCheckingOut(false)
@@ -841,7 +877,10 @@ export function PosPage() {
         <p className="text-red-600">{error}</p>
         <button
           type="button"
-          onClick={() => void load()}
+          onClick={() => {
+            setReloadToken((n) => n + 1)
+            void load()
+          }}
           className="rounded-md bg-slate-900 px-4 py-2 text-sm text-white"
         >
           重試
@@ -938,13 +977,16 @@ export function PosPage() {
               )
             })}
           </div>
-          {!grouped.length && (
+          {pageLoading && (
+            <div className="py-6 text-center text-sm text-slate-500">載入商品…</div>
+          )}
+          {!pageLoading && !grouped.length && (
             <div className="py-12 text-center text-sm text-slate-500">找不到符合的商品</div>
           )}
-          {grouped.length > 0 && (
+          {productTotal > 0 && (
             <div className="mt-3 flex items-center justify-between gap-2 text-xs text-slate-500">
               <span>
-                共 {grouped.length} 款 · 每頁 20 款 · 第 {safeProductPage} / {productPageCount} 頁
+                共 {productTotal} 款 · 每頁 20 款 · 第 {safeProductPage} / {productPageCount} 頁
               </span>
               <div className="flex gap-2">
                 <button

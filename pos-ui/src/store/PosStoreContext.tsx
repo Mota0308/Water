@@ -55,7 +55,7 @@ export function PosStoreProvider({ children }: { children: ReactNode }) {
     setLoading(true)
     setError('')
     try {
-      const res = await apiJson<{ stores?: string[] }>('/api/pos/products')
+      const res = await apiJson<{ stores?: string[] }>('/api/pos/session')
       const list = (res.stores || []).filter((s) => s && !String(s).includes('倉'))
       const nextStores = list.length ? list : FALLBACK_STORES
       setStores(nextStores)

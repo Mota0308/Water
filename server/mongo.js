@@ -3716,6 +3716,7 @@ export async function createTransferProduct(actor, input) {
     time,
   });
 
+  invalidatePosCatalogCache();
   return stripTransferProduct(product);
 }
 
@@ -4493,6 +4494,7 @@ export async function updateTransferProduct(actor, oldProductId, input) {
 
   const updated = await transferProductsCol().findOne({ _id: product._id });
   await syncPosSellablesForTransferProduct(updated);
+  invalidatePosCatalogCache();
   return stripTransferProduct(updated);
 }
 
@@ -4575,6 +4577,7 @@ export async function deleteTransferProduct(actor, productId) {
     time,
   });
 
+  invalidatePosCatalogCache();
   return { ok: true, id };
 }
 
@@ -4682,6 +4685,7 @@ export async function setTransferInventoryQuantities(actor, input) {
   });
 
   const { _id, ...rest } = adjustment;
+  invalidatePosCatalogCache();
   return rest;
 }
 
@@ -4715,6 +4719,7 @@ async function adjustInventoryQty(productId, size, store, delta) {
     },
     { upsert: true }
   );
+  invalidatePosCatalogCache();
   return next;
 }
 
@@ -5748,19 +5753,32 @@ async function ensureMissingTransferProductsInPosCatalog() {
   }
 }
 
-export async function listPosProducts(user) {
-  await connectMongo();
-  await ensurePosReady();
+let posCatalogProductsCache = null;
+let posCatalogBuildPromise = null;
+let posCatalogGen = 0;
+let posCatalogSynced = false;
+const POS_PRODUCT_PAGE_SIZE = 20;
+
+export function invalidatePosCatalogCache() {
+  posCatalogGen += 1;
+  posCatalogProductsCache = null;
+  posCatalogBuildPromise = null;
+}
+
+async function buildPosCatalogProducts(user) {
   try {
     const n = await posProductsCol().countDocuments({});
     if (n === 0) await seedPosSamples(user, { force: false });
   } catch (e) {
     console.warn('POS sample seed skipped:', e.message || e);
   }
-  try {
-    await ensureMissingTransferProductsInPosCatalog();
-  } catch (e) {
-    console.warn('POS catalog sync skipped:', e.message || e);
+  if (!posCatalogSynced) {
+    try {
+      await ensureMissingTransferProductsInPosCatalog();
+    } catch (e) {
+      console.warn('POS catalog sync skipped:', e.message || e);
+    }
+    posCatalogSynced = true;
   }
   const docs = await posProductsCol().find({ active: { $ne: false } }).sort({ sku: 1, name: 1 }).toArray();
   const qtyMap = await buildTransferQtyMap();
@@ -5804,13 +5822,157 @@ export async function listPosProducts(user) {
       sizes: Array.isArray(tp.sizes) && tp.sizes.length ? tp.sizes.slice() : [d.size].filter(Boolean),
     };
   });
+  return products;
+}
+
+async function getPosCatalogProducts(user) {
+  if (posCatalogProductsCache) return posCatalogProductsCache;
+  if (!posCatalogBuildPromise) {
+    const gen = posCatalogGen;
+    posCatalogBuildPromise = buildPosCatalogProducts(user)
+      .then((products) => {
+        if (gen === posCatalogGen) posCatalogProductsCache = products;
+        return products;
+      })
+      .finally(() => {
+        if (gen === posCatalogGen) posCatalogBuildPromise = null;
+      });
+  }
+  return posCatalogBuildPromise;
+}
+
+function posCatalogMeta(user) {
   return {
-    products,
     stores: posUserStores(user),
     canManage: posCanManageCatalog(user),
     canReset: posIsSystemAdmin(user),
     inventorySource: 'transfer',
   };
+}
+
+export async function getPosSession(user) {
+  await connectMongo();
+  await ensurePosReady();
+  return posCatalogMeta(user);
+}
+
+export async function listPosProducts(user) {
+  await connectMongo();
+  await ensurePosReady();
+  const products = await getPosCatalogProducts(user);
+  return {
+    products,
+    ...posCatalogMeta(user),
+  };
+}
+
+function posProductSearchText(p) {
+  return [p.name, p.nameEn, p.sku, p.upc, p.size, p.color, p.brand, p.category, p.transferProductId]
+    .join(' ')
+    .toLowerCase();
+}
+
+function posProductGroupId(p) {
+  return String(p.transferProductId || p.name || p.id);
+}
+
+export async function listPosProductPage(user, query = {}) {
+  await connectMongo();
+  await ensurePosReady();
+  const products = await getPosCatalogProducts(user);
+  const q = String(query.q || '').trim().toLowerCase();
+  const matchedIds = new Set();
+  for (const p of products) {
+    if (p.active === false) continue;
+    if (!q || posProductSearchText(p).includes(q)) matchedIds.add(posProductGroupId(p));
+  }
+  const groups = [];
+  const groupMap = new Map();
+  for (const p of products) {
+    if (p.active === false) continue;
+    const id = posProductGroupId(p);
+    if (!matchedIds.has(id)) continue;
+    let group = groupMap.get(id);
+    if (!group) {
+      group = {
+        id,
+        name: p.name,
+        color: p.color || '',
+        brand: p.brand || '',
+        category: p.category || '',
+        imageUrl: p.imageUrl || '',
+        imageFileId: p.imageFileId || '',
+        items: [],
+      };
+      groupMap.set(id, group);
+      groups.push(group);
+    }
+    group.items.push(p);
+  }
+  const total = groups.length;
+  const pageCount = Math.max(1, Math.ceil(total / POS_PRODUCT_PAGE_SIZE) || 1);
+  const requested = Math.max(1, Number(query.page) || 1);
+  const page = Math.min(requested, pageCount);
+  const slice = groups.slice((page - 1) * POS_PRODUCT_PAGE_SIZE, page * POS_PRODUCT_PAGE_SIZE);
+  return {
+    groups: slice,
+    products: slice.flatMap((group) => group.items),
+    total,
+    page,
+    pageCount,
+    limit: POS_PRODUCT_PAGE_SIZE,
+    ...posCatalogMeta(user),
+  };
+}
+
+export async function searchPosProducts(user, query, limit = 8) {
+  await connectMongo();
+  await ensurePosReady();
+  const q = String(query || '').trim().toLowerCase();
+  const n = Math.min(Math.max(Number(limit) || 8, 1), 20);
+  if (!q) return { products: [], ...posCatalogMeta(user) };
+  const products = await getPosCatalogProducts(user);
+  const matched = [];
+  for (const p of products) {
+    if (p.active === false) continue;
+    if (!posProductSearchText(p).includes(q)) continue;
+    matched.push(p);
+    if (matched.length >= n) break;
+  }
+  return { products: matched, ...posCatalogMeta(user) };
+}
+
+export async function lookupPosProduct(user, code) {
+  await connectMongo();
+  await ensurePosReady();
+  const raw = String(code || '').trim();
+  if (!raw) return { product: null, ...posCatalogMeta(user) };
+  const q = raw.toLowerCase();
+  const products = await getPosCatalogProducts(user);
+  const active = products.filter((p) => p.active !== false);
+  const hit =
+    active.find((p) => String(p.sku || '').toLowerCase() === q) ||
+    active.find((p) => String(p.upc || '').toLowerCase() === q) ||
+    active.find((p) => String(p.sku || '').toLowerCase().includes(q)) ||
+    active.find((p) => String(p.upc || '').toLowerCase().includes(q)) ||
+    null;
+  return { product: hit, ...posCatalogMeta(user) };
+}
+
+export async function listPosProductsByIds(user, ids) {
+  await connectMongo();
+  await ensurePosReady();
+  const wanted = new Set(
+    String(ids || '')
+      .split(',')
+      .map((id) => id.trim())
+      .filter(Boolean)
+      .slice(0, 200)
+  );
+  const products = wanted.size
+    ? (await getPosCatalogProducts(user)).filter((p) => wanted.has(String(p.id)))
+    : [];
+  return { products, ...posCatalogMeta(user) };
 }
 
 function shopDisplayPrice(row) {
@@ -6370,6 +6532,7 @@ export async function addPosSellable(user, input = {}) {
     user: me?.name || me?.login,
   });
   const qtyMap = await buildTransferQtyMap();
+  invalidatePosCatalogCache();
   return { product: { ...stripPosProduct(doc), stock: stockFromMap(qtyMap, uid, size) } };
 }
 
@@ -6430,6 +6593,7 @@ export async function adjustPosProduct(user, productId, patch = {}) {
     user: me?.name || me?.login,
   });
   const qtyMap = await buildTransferQtyMap();
+  invalidatePosCatalogCache();
   return {
     ...stripPosProduct(doc),
     stock: stockFromMap(qtyMap, doc.transferProductId, doc.size),
@@ -6453,6 +6617,7 @@ async function deductTransferStock(transferProductId, size, store, qty) {
     if (before < qty) throw new Error(`庫存不足：${transferProductId} ${size}＠${store}（剩餘 ${before}）`);
     throw new Error(`找不到庫存列：${transferProductId} ${size}＠${store}`);
   }
+  invalidatePosCatalogCache();
   return { before, after: Number(doc.quantity) || 0 };
 }
 
@@ -8665,6 +8830,8 @@ export async function resetPosDemo(user) {
     user: me?.name || me?.login,
   });
   const seeded = await seedPosSamples(user, { force: true });
+  invalidatePosCatalogCache();
+  posCatalogSynced = false;
   return { ok: true, seeded };
 }
 
@@ -9986,6 +10153,7 @@ export async function seedPosSamples(user, { force = false } = {}) {
     user: actorName,
   });
 
+  invalidatePosCatalogCache();
   return {
     ok: true,
     skipped: false,

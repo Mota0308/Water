@@ -75,6 +75,11 @@ import {
   removeTransferProductOption,
   saveTransferProductOptions,
   listPosProducts,
+  listPosProductPage,
+  searchPosProducts,
+  lookupPosProduct,
+  listPosProductsByIds,
+  getPosSession,
   listShopCatalog,
   createShopOrder,
   listShopPages,
@@ -1035,8 +1040,33 @@ app.get('/api/daily', requireAuth, async (_req, res) => {
   }
 });
 
+app.get('/api/pos/session', requireAuth, async (req, res) => {
+  try {
+    res.json(await getPosSession(req.user));
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+
 app.get('/api/pos/products', requireAuth, async (req, res) => {
   try {
+    if (req.query.code != null) {
+      res.json(await lookupPosProduct(req.user, req.query.code));
+      return;
+    }
+    if (req.query.ids != null) {
+      res.json(await listPosProductsByIds(req.user, req.query.ids));
+      return;
+    }
+    if (req.query.page != null) {
+      res.json(await listPosProductPage(req.user, req.query));
+      return;
+    }
+    if (req.query.q != null || req.query.mode === 'sku') {
+      res.json(await searchPosProducts(req.user, req.query.q, req.query.limit));
+      return;
+    }
     res.json(await listPosProducts(req.user));
   } catch (e) {
     console.error(e);

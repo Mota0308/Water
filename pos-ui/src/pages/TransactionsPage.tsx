@@ -92,8 +92,8 @@ export function TransactionsPage() {
   const [quickDate, setQuickDate] = useState<QuickDate>('all')
   const [exchangeTx, setExchangeTx] = useState<PosTransaction | null>(null)
   const [exchangeLines, setExchangeLines] = useState<PosTransactionItem[]>([])
-  const [catalog, setCatalog] = useState<PosProduct[]>([])
   const [addQuery, setAddQuery] = useState('')
+  const [addChoices, setAddChoices] = useState<PosProduct[]>([])
   const [savingExchange, setSavingExchange] = useState(false)
 
   const load = useCallback(async () => {
@@ -156,14 +156,7 @@ export function TransactionsPage() {
     setExchangeTx(tx)
     setExchangeLines((tx.items || []).map((item) => ({ ...item })))
     setAddQuery('')
-    if (!catalog.length) {
-      try {
-        const res = await apiJson<{ products: PosProduct[] }>('/api/pos/products')
-        setCatalog(res.products || [])
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
-      }
-    }
+    setAddChoices([])
   }
 
   const saveExchange = async () => {
@@ -204,13 +197,27 @@ export function TransactionsPage() {
     }
   }
 
-  const addChoices = useMemo(() => {
-    const q = addQuery.trim().toLowerCase()
-    if (!q) return []
-    return catalog
-      .filter((product) => [product.name, product.sku, product.size, product.color].filter(Boolean).join(' ').toLowerCase().includes(q))
-      .slice(0, 8)
-  }, [addQuery, catalog])
+  useEffect(() => {
+    const q = addQuery.trim()
+    if (!q) {
+      setAddChoices([])
+      return
+    }
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void apiJson<{ products: PosProduct[] }>(`/api/pos/products?q=${encodeURIComponent(q)}&limit=8`)
+        .then((res) => {
+          if (!cancelled) setAddChoices(res.products || [])
+        })
+        .catch((e) => {
+          if (!cancelled) setError(e instanceof Error ? e.message : String(e))
+        })
+    }, 200)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [addQuery])
 
   const statusOptions = useMemo(() => {
     const values = new Map<string, string>()
