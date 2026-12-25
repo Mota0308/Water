@@ -2002,7 +2002,21 @@ export function matchClockStore(lat, lng, accuracy) {
     if (!nearest || distanceM < nearest.distanceM) nearest = { store: store.name, distanceM };
   }
   if (!nearest || nearest.distanceM > CLOCK_RADIUS_M) {
-    return { ok: false, error: '你目前不在觀塘、荔枝角、灣仔或屯門門市附近' };
+    const distanceM = Math.round(nearest?.distanceM || 0);
+    const remainM = Math.max(1, distanceM - CLOCK_RADIUS_M);
+    const far = distanceM >= 1000
+      ? `約 ${(distanceM / 1000).toFixed(1)} 公里`
+      : `約 ${distanceM} 米`;
+    const remain = remainM >= 1000
+      ? `約 ${(remainM / 1000).toFixed(1)} 公里`
+      : `約 ${remainM} 米`;
+    return {
+      ok: false,
+      error: `你目前距離${nearest?.store || '最近'}門市${far}，進入 ${CLOCK_RADIUS_M} 米打卡範圍還差${remain}`,
+      store: nearest?.store || '',
+      distanceM,
+      remainM,
+    };
   }
   return { ok: true, store: nearest.store, distanceM: Math.round(nearest.distanceM) };
 }
