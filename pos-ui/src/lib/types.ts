@@ -126,6 +126,8 @@ export interface PosTransaction {
   createdAtMs?: number
   createdAtLabel?: string
   subtotal?: number
+  collected?: number
+  accountBalance?: number
   orderTotal?: number
   paid?: number
   paymentMethod?: PosPaymentMethod

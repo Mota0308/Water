@@ -22,6 +22,7 @@ export default function App() {
             <Route path="/members" element={<MembersPage />} />
             <Route path="/settlement" element={<SettlementPage />} />
             <Route path="/reports" element={<ReportsPage />} />
+            <Route path="/receipt/sample" element={<ReceiptPage />} />
             <Route path="/receipt/:id" element={<ReceiptPage />} />
             <Route path="/products" element={<Navigate to="/pos" replace />} />
             <Route path="/settings" element={<SettingsPage />} />

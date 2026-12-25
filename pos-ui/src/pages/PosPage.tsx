@@ -5,6 +5,7 @@ import {
   Bookmark,
   CreditCard,
   FileText,
+  Receipt,
   Minus,
   Plus,
   Search,
@@ -1016,6 +1017,14 @@ export function PosPage() {
         <div className="flex items-center justify-between border-b border-slate-200 bg-white p-3">
           <h2 className="font-semibold">購物清單</h2>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate('/receipt/sample')}
+              className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 px-2 text-sm text-slate-600 hover:bg-slate-50"
+            >
+              <Receipt className="size-3.5" />
+              收據樣本
+            </button>
             <button
               type="button"
               onClick={() => setShowDraftsDialog(true)}
