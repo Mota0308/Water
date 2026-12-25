@@ -9,7 +9,7 @@ function MetaRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-3 py-0.5 text-[13px]">
       <span className="text-slate-600">{label}</span>
-      <span className="text-right font-semibold">{value}</span>
+      <span className="min-w-0 break-all text-right font-semibold">{value}</span>
     </div>
   )
 }
@@ -26,7 +26,7 @@ function SumRow({ label, value, strong }: { label: string; value: number | undef
 export function ReceiptSlip({ tx, sample }: { tx: PosTransaction; sample?: boolean }) {
   const extra = tx as PosTransaction & { collected?: number; accountBalance?: number; paid?: number }
   return (
-    <div className="receipt-slip mx-auto max-w-[520px] bg-white p-4 text-slate-900">
+    <div className="receipt-slip mx-auto w-full max-w-[520px] bg-white p-4 text-slate-900">
       {sample ? (
         <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-center text-xs text-amber-800">
           收據樣本｜僅供查看格式，不會產生交易或扣庫存

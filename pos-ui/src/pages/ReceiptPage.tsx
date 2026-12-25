@@ -72,7 +72,7 @@ export function ReceiptPage() {
   if (!tx) return <div className="p-6">找不到交易</div>
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4 p-4">
+    <div className="mx-auto w-full max-w-2xl space-y-4 overflow-x-auto p-4">
       <div className="flex flex-wrap gap-2 print:hidden">
         <Link to="/pos" className="rounded-md border border-slate-200 px-3 py-1.5 text-sm hover:bg-slate-50">
           繼續收銀
@@ -100,7 +100,7 @@ export function ReceiptPage() {
           </button>
         ) : null}
       </div>
-      <div className="rounded-lg border border-slate-200 bg-white shadow-sm">
+      <div className="w-full overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
         <ReceiptSlip tx={tx} sample={sample} />
       </div>
       {returnMode && !sample ? (
