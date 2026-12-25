@@ -1540,9 +1540,12 @@ async function decideTransferFromMailbox(transferId, decision){
     });
     transferOrdersCache = null;
     transferInvCache = null;
+    transferProductPageData = null;
     await loadNotifications();
     if(currentView==='transferInventory' || currentView==='transferHistory' || currentView==='transferStockLog' || currentView==='transferProducts' || currentView==='transferProductLog' || currentView==='transferApply' || currentView==='posCashier'){
-      try{ await loadTransferInventory(true); }catch(_e){}
+      if(currentView==='transferApply' || currentView==='posCashier'){
+        try{ await loadTransferInventory(true); }catch(_e){}
+      }
       try{ await loadTransferOrders(true); }catch(_e){}
       render();
     }else{
@@ -3023,6 +3026,12 @@ let transferInvKw = '';
 let transferInvCat = '全部';
 let transferInvLoading = false;
 let transferInvExpandedId = null;
+const TRANSFER_PRODUCT_PAGE_SIZE = 20;
+let transferProductPage = 1;
+let transferProductPageData = null;
+let transferProductPageLoading = false;
+let transferProductPageError = '';
+let transferProductPageReq = 0;
 let transferProductsViewMode = 'table'; // table | grid
 let transferOrdersCache = null; // array
 let transferOrdersLoading = false;
@@ -3039,8 +3048,11 @@ function findTransferProduct(ref){
   const id = String(ref||'');
   if(!id) return null;
   const list = transferProductsCache || [];
+  const pageList = (transferProductPageData && transferProductPageData.products) || [];
   return list.find(function(x){ return transferProductUid(x)===id; })
     || list.find(function(x){ return String(x.id)===id; })
+    || pageList.find(function(x){ return transferProductUid(x)===id; })
+    || pageList.find(function(x){ return String(x.id)===id; })
     || null;
 }
 function transferProductModel(p){
@@ -3091,7 +3103,8 @@ let transferApplyState = {
   pickSize: '',
   pickQty: 1,
   cart: [], // { productId, productName, category, color, size, quantity, available }
-  remark: ''
+  remark: '',
+  page: 1
 };
 function resetTransferApplyState(keepStores){
   const ws = typeof getWorkingStore==='function' ? getWorkingStore() : '';
@@ -3106,7 +3119,8 @@ function resetTransferApplyState(keepStores){
     pickSize: '',
     pickQty: 1,
     cart: [],
-    remark: ''
+    remark: '',
+    page: 1
   };
 }
 
@@ -3152,8 +3166,26 @@ async function loadTransferOrders(force){
   }
   return transferOrdersCache;
 }
-function setTransferInvKw(v){ transferInvKw = String(v||''); render(); }
-function setTransferInvCat(v){ transferInvCat = v||'全部'; render(); }
+function setTransferInvKw(v){
+  transferInvKw = String(v||'');
+  transferProductPage = 1;
+  transferProductPageData = null;
+  transferInvExpandedId = null;
+  render();
+}
+function setTransferInvCat(v){
+  transferInvCat = v||'全部';
+  transferProductPage = 1;
+  transferProductPageData = null;
+  transferInvExpandedId = null;
+  render();
+}
+function setTransferProductPage(page){
+  transferProductPage = Math.max(1, Number(page)||1);
+  transferProductPageData = null;
+  transferInvExpandedId = null;
+  render();
+}
 function setTransferProductsViewMode(mode){
   transferProductsViewMode = (mode==='grid') ? 'grid' : 'table';
   render();
@@ -4437,6 +4469,7 @@ function invalidateTransferCaches(){
   transferProductsCache = null;
   transferProductChangesCache = null;
   transferProductOptionsCache = null;
+  transferProductPageData = null;
 }
 async function loadTransferProducts(force){
   if(!apiEnabled || !authToken){
@@ -4463,13 +4496,69 @@ async function loadTransferProducts(force){
   }
   return transferProductsCache;
 }
+function transferProductPageKey(){
+  return [transferProductPage, transferInvKw.trim(), transferInvCat || '全部'].join('|');
+}
+async function loadTransferProductPage(force){
+  if(!apiEnabled || !authToken){
+    transferProductPageData = { key: transferProductPageKey(), products: [], rows: [], stores: TRANSFER_STORES_FE.slice(), categories: [], total: 0, lowCount: 0, page: 1, pageCount: 1 };
+    return transferProductPageData;
+  }
+  const key = transferProductPageKey();
+  if(transferProductPageData && transferProductPageData.key===key && !force) return transferProductPageData;
+  const reqId = ++transferProductPageReq;
+  transferProductPageLoading = true;
+  transferProductPageError = '';
+  try{
+    const params = new URLSearchParams();
+    params.set('page', String(transferProductPage));
+    params.set('limit', String(TRANSFER_PRODUCT_PAGE_SIZE));
+    if(transferInvKw.trim()) params.set('q', transferInvKw.trim());
+    if(transferInvCat && transferInvCat!=='全部') params.set('category', transferInvCat);
+    const data = await apiFetch('/api/transfer/products?'+params.toString());
+    if(reqId !== transferProductPageReq) return transferProductPageData;
+    transferProductPage = Math.max(1, Number(data.page)||1);
+    transferProductPageData = {
+      key: transferProductPageKey(),
+      products: Array.isArray(data.products) ? data.products : [],
+      rows: Array.isArray(data.rows) ? data.rows : [],
+      stores: Array.isArray(data.stores) && data.stores.length ? data.stores : TRANSFER_STORES_FE.slice(),
+      categories: Array.isArray(data.categories) ? data.categories : [],
+      total: Number(data.total)||0,
+      lowCount: Number(data.lowCount)||0,
+      page: transferProductPage,
+      pageCount: Math.max(1, Number(data.pageCount)||1)
+    };
+    transferProductOptionsCache = {
+      brands: Array.isArray(data.brands) ? data.brands : [],
+      colors: Array.isArray(data.colors) ? data.colors : [],
+      sizeOptions: Array.isArray(data.sizeOptions) && data.sizeOptions.length ? data.sizeOptions : TRANSFER_SIZE_PRESETS.slice(),
+      categories: Array.isArray(data.categories) && data.categories.length ? data.categories : TRANSFER_CATEGORY_FALLBACK.slice()
+    };
+  }catch(e){
+    if(reqId !== transferProductPageReq) return transferProductPageData;
+    noteCloudError(e);
+    transferProductPageError = e.message || String(e);
+    throw e;
+  }finally{
+    if(reqId === transferProductPageReq) transferProductPageLoading = false;
+  }
+  return transferProductPageData;
+}
+function transferProductPagerHtml(page, pageCount, total){
+  if(!total) return '';
+  return '<div class="tp-pager">'
+    +'<span>共 '+total+' 款 · 每頁 '+TRANSFER_PRODUCT_PAGE_SIZE+' 款 · 第 '+page+' / '+pageCount+' 頁</span>'
+    +'<span class="tp-pager-actions">'
+    +'<button type="button" class="btn gray sm" data-call="setTransferProductPage" data-arg0="'+(page-1)+'"'+(page<=1?' disabled':'')+'>上一頁</button>'
+    +'<button type="button" class="btn gray sm" data-call="setTransferProductPage" data-arg0="'+(page+1)+'"'+(page>=pageCount?' disabled':'')+'>下一頁</button>'
+    +'</span></div>';
+}
 function refreshTransferProducts(){
   transferProductsCache = null;
   transferInvCache = null;
-  Promise.all([
-    loadTransferProducts(true),
-    loadTransferInventory(true)
-  ]).then(function(){ render(); }).catch(function(e){
+  transferProductPageData = null;
+  loadTransferProductPage(true).then(function(){ render(); }).catch(function(e){
     alert2('載入貨品失敗：'+(e.message||e));
     render();
   });
@@ -4555,7 +4644,6 @@ async function submitTransferProduct(){
     closeModal();
     transferVariantDrafts = {};
     invalidateTransferCaches();
-    await loadTransferProducts(true);
     render();
     alert2('已建立 '+created.length+' 個產品：'+created.join('、')+'。庫存均為 0，可點擊該列展開後用「改庫存」填入數量。');
   }catch(e){
@@ -4642,7 +4730,6 @@ async function submitTransferProductEdit(){
     transferEditOriginalId = null;
     transferVariantDrafts = {};
     invalidateTransferCaches();
-    await loadTransferProducts(true);
     if(currentView==='transferProductLog') await loadTransferProductChanges(true).catch(function(){});
     render();
     alert2('已更新產品。'+(created.length?' 並建立 '+created.join('、')+'。':''));
@@ -4662,7 +4749,6 @@ async function deleteTransferProductRow(productId){
   try{
     await apiFetch('/api/transfer/products/'+encodeURIComponent(uid), { method:'DELETE' });
     invalidateTransferCaches();
-    await loadTransferProducts(true);
     if(currentView==='transferProductLog') await loadTransferProductChanges(true).catch(function(){});
     render();
     alert2('已刪除產品 '+label);
@@ -4814,7 +4900,10 @@ async function submitTransferStockEdit(productId){
     closeModal();
     transferInvCache = null;
     transferAdjCache = null;
-    await loadTransferInventory(true);
+    transferProductPageData = null;
+    if(currentView!=='transferProducts' && currentView!=='transferInventory'){
+      await loadTransferInventory(true);
+    }
     if(currentView==='transferStockLog') await loadTransferAdjustments(true).catch(function(){});
     render();
     alert2((changed ? '已更新庫存。' : '數量沒有變更。')+(followNote?('\n'+followNote):''));
@@ -4879,10 +4968,16 @@ function setTransferApplyFromStore(v){
   transferApplyState.selectedProductId = null;
   transferApplyState.pickSize = '';
   transferApplyState.pickQty = 1;
+  transferApplyState.page = 1;
   render();
 }
 function setTransferApplyKw(v){
   transferApplyState.kw = String(v||'');
+  transferApplyState.page = 1;
+  render();
+}
+function setTransferApplyPage(page){
+  transferApplyState.page = Math.max(1, Number(page)||1);
   render();
 }
 function setTransferApplyRemark(v){
@@ -5002,8 +5097,8 @@ async function submitTransferApplyCart(){
     resetTransferApplyState(false);
     transferOrdersCache = null;
     transferInvCache = null;
+    transferProductPageData = null;
     await loadNotifications().catch(function(){});
-    await loadTransferInventory(true).catch(function(){});
     go('transferProducts');
     const id = data && data.order && data.order.id ? data.order.id : '';
     alert2('已送出調動申請'+(id?'（'+id+'）':'')+'，請等待調動點人員在信箱審批。');
@@ -5060,9 +5155,12 @@ function vTransferApply(){
   const pickAvail = selected
     ? (selected.sizes.find(function(s){ return s.size === st.pickSize; }) || {}).available || 0
     : 0;
+  const applyPageCount = Math.max(1, Math.ceil(filtered.length / TRANSFER_PRODUCT_PAGE_SIZE) || 1);
+  const applyPage = Math.min(Math.max(1, Number(st.page)||1), applyPageCount);
+  const applyPageItems = filtered.slice((applyPage-1)*TRANSFER_PRODUCT_PAGE_SIZE, applyPage*TRANSFER_PRODUCT_PAGE_SIZE);
   const productList = !filtered.length
     ? '<p style="font-size:13px;color:#888;margin:8px 0">調出點「'+escHtml(st.fromStore||'—')+'」目前沒有可調庫存'+(kw?'（或不符合搜尋）':'')+'。</p>'
-    : '<div class="tf-apply-products">'+filtered.map(function(g){
+    : '<div class="tf-apply-products">'+applyPageItems.map(function(g){
         const active = st.selectedProductId === g.productId;
         const stockHint = g.sizes.map(function(s){ return s.size+':'+s.available; }).join(' · ');
         return '<button type="button" class="tf-apply-product'+(active?' active':'')+'" data-action="tf-apply-select-product" data-pid="'+escHtml(g.productId)+'">'
@@ -5070,7 +5168,14 @@ function vTransferApply(){
           +(g.color?' <span style="color:#78909c">'+escHtml(g.color)+'</span>':'')
           +'<br><span style="font-size:12px;color:#78909c">'+escHtml(g.category||'')+'｜'+escHtml(stockHint)+'</span>'
           +'</button>';
-      }).join('')+'</div>';
+      }).join('')+'</div>'
+      +(filtered.length
+        ? '<div class="tp-pager"><span>共 '+filtered.length+' 款 · 每頁 '+TRANSFER_PRODUCT_PAGE_SIZE+' 款 · 第 '+applyPage+' / '+applyPageCount+' 頁</span>'
+          +'<span class="tp-pager-actions">'
+          +'<button type="button" class="btn gray sm" data-call="setTransferApplyPage" data-arg0="'+(applyPage-1)+'"'+(applyPage<=1?' disabled':'')+'>上一頁</button>'
+          +'<button type="button" class="btn gray sm" data-call="setTransferApplyPage" data-arg0="'+(applyPage+1)+'"'+(applyPage>=applyPageCount?' disabled':'')+'>下一頁</button>'
+          +'</span></div>'
+        : '');
   const cartHtml = !st.cart.length
     ? '<p style="font-size:13px;color:#888;margin:8px 0">尚未加入貨品。</p>'
     : '<div class="table-wrap"><table><tr><th>商品</th><th>尺碼</th><th>數量</th><th>調出庫存</th><th></th></tr>'
@@ -5170,8 +5275,8 @@ function transferInventoryProductGroups(rows){
     return g;
   });
 }
-function transferInvGroupMap(){
-  const rows = (transferInvCache && transferInvCache.rows) || [];
+function transferInvGroupMap(rows){
+  rows = rows || (transferInvCache && transferInvCache.rows) || [];
   const map = {};
   transferInventoryProductGroups(rows).forEach(function(g){ map[g.productId] = g; });
   return map;
@@ -5248,45 +5353,33 @@ function vTransferProducts(){
   if(!apiEnabled){
     return '<div class="card"><h2>🏷️ 貨品</h2><p style="color:#c62828">需要連接 MongoDB 雲端。</p></div>';
   }
-  if(!transferProductsCache && !transferProductsLoading){
-    loadTransferProducts(true).then(function(){ render(); }).catch(function(){ render(); });
+  const pageKey = transferProductPageKey();
+  if((!transferProductPageData || transferProductPageData.key!==pageKey) && !transferProductPageLoading){
+    loadTransferProductPage(false).then(function(){ render(); }).catch(function(){ render(); });
   }
-  if(!transferInvCache && !transferInvLoading){
-    loadTransferInventory(true).then(function(){ render(); }).catch(function(){ render(); });
-  }
-  if(!transferProductsCache || !transferInvCache){
+  if(!transferProductPageData || transferProductPageData.key!==pageKey){
+    if(transferProductPageError && !transferProductPageLoading){
+      return '<div class="card"><h2>🏷️ 貨品</h2><p style="color:#c62828">載入貨品失敗：'+escHtml(transferProductPageError)+'</p>'
+        +'<button type="button" class="btn gray sm" data-call="refreshTransferProducts">重新整理</button></div>';
+    }
     return '<div class="card"><h2>🏷️ 貨品</h2><p style="color:#888">正在載入…</p></div>';
   }
-  const data = transferInvCache || { stores: TRANSFER_STORES_FE, categories: [], rows: [] };
+  const data = transferProductPageData;
   const stores = data.stores || TRANSFER_STORES_FE;
   const cats = data.categories && data.categories.length ? data.categories : getTransferCategoryOptions();
-  const kw = transferInvKw.trim().toLowerCase();
-  let products = (transferProductsCache || []).slice();
-  if(transferInvCat && transferInvCat!=='全部'){
-    products = products.filter(function(p){ return p.category===transferInvCat; });
-  }
-  if(kw){
-    products = products.filter(function(p){
-      const sizes = Array.isArray(p.sizes) ? p.sizes.join(' ') : '';
-      const skuMap = p.skus && typeof p.skus==='object' ? Object.values(p.skus).join(' ') : '';
-      const upcMap = p.upcs && typeof p.upcs==='object' ? Object.values(p.upcs).join(' ') : '';
-      const upcList = Array.isArray(p.upcList) ? p.upcList.join(' ') : '';
-      return [p.id, p.name, p.nameEn, p.brand, p.color, p.category, p.sku, p.upc, sizes, skuMap, upcMap, upcList]
-        .join(' ').toLowerCase().indexOf(kw)>=0;
-    });
-  }
-  const invMap = transferInvGroupMap();
-  const lowCount = products.filter(function(p){
-    const g = transferInvGroupForProduct(p, invMap);
-    return g && g.hasLow;
-  }).length;
+  const products = data.products || [];
+  const invMap = transferInvGroupMap(data.rows || []);
+  const lowCount = Number(data.lowCount)||0;
+  const total = Number(data.total)||0;
+  const page = Number(data.page)||1;
+  const pageCount = Math.max(1, Number(data.pageCount)||1);
   const catOpts = ['全部'].concat(cats).map(function(c){
     return '<option value="'+escHtml(c)+'"'+(transferInvCat===c?' selected':'')+'>'+escHtml(c)+'</option>';
   }).join('');
   const colSpan = 9;
   const head = '<tr><th style="width:56px">圖片</th><th>品牌</th><th>顏色</th><th>型號</th><th>商品名</th><th>產品分類</th><th>商品選項</th><th>原價</th><th></th></tr>';
   const body = !products.length
-    ? '<tr><td colspan="'+colSpan+'" style="color:#888;text-align:center">'+((transferProductsCache||[]).length?'沒有符合條件的商品。':'尚未有產品，請按「新增產品」。')+'</td></tr>'
+    ? '<tr><td colspan="'+colSpan+'" style="color:#888;text-align:center">'+(total || transferInvKw || (transferInvCat && transferInvCat!=='全部')?'沒有符合條件的商品。':'尚未有產品，請按「新增產品」。')+'</td></tr>'
     : products.map(function(p){
       const g = transferInvGroupForProduct(p, invMap);
       const expanded = transferInvExpandedId===transferProductUid(p);
@@ -5328,13 +5421,14 @@ function vTransferProducts(){
     +'<button type="button" class="btn gray sm" data-call="refreshTransferProducts">重新整理</button>'
     +'<button type="button" class="btn green sm" data-call="openTransferApplyPage">貨存調動</button>'
     +'</div>'
-    +'<p style="font-size:12px;color:#888;margin:8px 0 0">共 '+products.length+' 款</p>'
+    +transferProductPagerHtml(page, pageCount, total)
     +'</div>'
     +(transferProductsViewMode==='grid'
       ? (products.length
         ? '<div class="tp-product-grid">'+products.map(function(p){ return transferProductCardHtml(p, invMap, stores); }).join('')+'</div>'
-        : '<div class="card"><p style="color:#888;text-align:center;margin:18px 0">'+((transferProductsCache||[]).length?'沒有符合條件的商品。':'尚未有產品，請按「新增產品」。')+'</p></div>')
-      : '<div class="card"><div class="table-wrap"><table>'+head+body+'</table></div></div>');
+        : '<div class="card"><p style="color:#888;text-align:center;margin:18px 0">'+(total || transferInvKw || (transferInvCat && transferInvCat!=='全部')?'沒有符合條件的商品。':'尚未有產品，請按「新增產品」。')+'</p></div>')
+      : '<div class="card"><div class="table-wrap"><table>'+head+body+'</table></div></div>')
+    +transferProductPagerHtml(page, pageCount, total);
 }
 function transferInvSizeCardsHtml(g, stores){
   stores = stores || TRANSFER_STORES_FE;

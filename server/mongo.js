@@ -4134,6 +4134,111 @@ export async function listTransferProducts() {
   return docs.map(stripTransferProduct);
 }
 
+const TRANSFER_PRODUCT_PAGE_SIZE = 20;
+
+function transferProductSearchText(p) {
+  const sizes = Array.isArray(p.sizes) ? p.sizes.join(' ') : '';
+  const skuMap = p.skus && typeof p.skus === 'object' ? Object.values(p.skus).join(' ') : '';
+  const upcMap = p.upcs && typeof p.upcs === 'object' ? Object.values(p.upcs).join(' ') : '';
+  const upcList = Array.isArray(p.upcList) ? p.upcList.join(' ') : '';
+  return [p.id, p.name, p.nameEn, p.brand, p.color, p.category, p.sku, p.upc, sizes, skuMap, upcMap, upcList]
+    .join(' ')
+    .toLowerCase();
+}
+
+function transferInventoryQty(qtyMap, product, size, store) {
+  const key = String(product.uid || product._id || product.id || '');
+  const model = String(product.id || '');
+  if (qtyMap.has(`${key}__${size}__${store}`)) return qtyMap.get(`${key}__${size}__${store}`);
+  if (model && qtyMap.has(`${model}__${size}__${store}`)) return qtyMap.get(`${model}__${size}__${store}`);
+  return 0;
+}
+
+function transferInventoryRowsForProducts(products, qtyMap) {
+  const rows = [];
+  for (const p of products) {
+    const sizes = Array.isArray(p.sizes) && p.sizes.length ? p.sizes : ['均碼'];
+    const safetyStock = Number(p.safetyStock) || 0;
+    for (const size of sizes) {
+      const qty = {};
+      const low = {};
+      let total = 0;
+      for (const store of TRANSFER_STORES) {
+        const q = transferInventoryQty(qtyMap, p, size, store);
+        qty[store] = q;
+        low[store] = q < safetyStock;
+        total += q;
+      }
+      rows.push({
+        productId: String(p.uid || p._id || p.id),
+        model: p.id || String(p.uid || p._id || ''),
+        name: p.name || '',
+        category: p.category || '其他',
+        color: p.color || '',
+        size,
+        safetyStock,
+        qty,
+        low,
+        total,
+      });
+    }
+  }
+  return rows;
+}
+
+function transferProductHasLowStock(p, qtyMap) {
+  const sizes = Array.isArray(p.sizes) && p.sizes.length ? p.sizes : ['均碼'];
+  const safetyStock = Number(p.safetyStock) || 0;
+  for (const size of sizes) {
+    for (const store of TRANSFER_STORES) {
+      if (transferInventoryQty(qtyMap, p, size, store) < safetyStock) return true;
+    }
+  }
+  return false;
+}
+
+export async function listTransferProductsPage(query = {}) {
+  await connectMongo();
+  await ensureTransferSeed();
+  const q = String(query.q || '').trim().toLowerCase();
+  const category = String(query.category || '').trim();
+  const requestedPage = Math.max(1, Number(query.page) || 1);
+  const all = await listTransferProducts();
+  let products = all;
+  if (category && category !== '全部') {
+    products = products.filter((p) => String(p.category || '') === category);
+  }
+  if (q) {
+    products = products.filter((p) => transferProductSearchText(p).indexOf(q) >= 0);
+  }
+  const invDocs = await transferInventoryCol().find({}).toArray();
+  const qtyMap = new Map();
+  for (const d of invDocs) {
+    qtyMap.set(`${d.productId}__${d.size}__${d.store}`, Number(d.quantity) || 0);
+  }
+  const lowCount = products.filter((p) => transferProductHasLowStock(p, qtyMap)).length;
+  const total = products.length;
+  const pageCount = Math.max(1, Math.ceil(total / TRANSFER_PRODUCT_PAGE_SIZE) || 1);
+  const page = Math.min(requestedPage, pageCount);
+  const slice = products.slice((page - 1) * TRANSFER_PRODUCT_PAGE_SIZE, page * TRANSFER_PRODUCT_PAGE_SIZE);
+  const fromProducts = all.map((p) => String(p.category || '').trim()).filter(Boolean);
+  const optionCats = (await getTransferProductOptions().catch(() => null))?.categories || [];
+  const categories = [...new Set([...TRANSFER_CATEGORIES, ...optionCats, ...fromProducts])].sort((a, b) =>
+    a.localeCompare(b, 'zh-Hant')
+  );
+  return {
+    products: slice,
+    rows: transferInventoryRowsForProducts(slice, qtyMap),
+    stores: TRANSFER_STORES.slice(),
+    categories,
+    total,
+    lowCount,
+    page,
+    limit: TRANSFER_PRODUCT_PAGE_SIZE,
+    pageCount,
+  };
+}
+
 export async function listTransferProductChanges(limit = 200) {
   await connectMongo();
   const n = Math.min(Math.max(Number(limit) || 200, 1), 500);

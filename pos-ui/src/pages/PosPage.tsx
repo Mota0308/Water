@@ -196,6 +196,7 @@ export function PosPage() {
   const [error, setError] = useState('')
   const [products, setProducts] = useState<PosProduct[]>([])
   const [searchQuery, setSearchQuery] = useState('')
+  const [productPage, setProductPage] = useState(1)
   const [barcodeInput, setBarcodeInput] = useState('')
   const [cart, setCart] = useState<PosCartLine[]>([])
   const prevStoreRef = useRef(store)
@@ -381,6 +382,14 @@ export function PosPage() {
     )
     return groupPosProducts(active.filter((p) => matchedIds.has(productGroupId(p))))
   }, [products, searchQuery])
+
+  const productPageCount = Math.max(1, Math.ceil(grouped.length / 20))
+  const safeProductPage = Math.min(productPage, productPageCount)
+  const pagedGroups = grouped.slice((safeProductPage - 1) * 20, safeProductPage * 20)
+
+  useEffect(() => {
+    setProductPage(1)
+  }, [searchQuery])
 
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
   const discountParsed = useMemo(() => parseDiscountInput(discountInput), [discountInput])
@@ -883,7 +892,7 @@ export function PosPage() {
         </div>
         <div className="flex-1 overflow-y-auto p-3">
           <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
-            {grouped.map((group) => {
+            {pagedGroups.map((group) => {
               const avail = group.items.reduce((sum, item) => sum + stockOf(item, store), 0)
               const thumb = groupThumbSrc(group)
               const prices = group.items.map((item) => resolveMemberUnitPrice(item, salePricing))
@@ -931,6 +940,31 @@ export function PosPage() {
           </div>
           {!grouped.length && (
             <div className="py-12 text-center text-sm text-slate-500">找不到符合的商品</div>
+          )}
+          {grouped.length > 0 && (
+            <div className="mt-3 flex items-center justify-between gap-2 text-xs text-slate-500">
+              <span>
+                共 {grouped.length} 款 · 每頁 20 款 · 第 {safeProductPage} / {productPageCount} 頁
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={safeProductPage <= 1}
+                  onClick={() => setProductPage((page) => Math.max(1, page - 1))}
+                  className="rounded-md border border-slate-200 px-2 py-1 disabled:opacity-40"
+                >
+                  上一頁
+                </button>
+                <button
+                  type="button"
+                  disabled={safeProductPage >= productPageCount}
+                  onClick={() => setProductPage((page) => Math.min(productPageCount, page + 1))}
+                  className="rounded-md border border-slate-200 px-2 py-1 disabled:opacity-40"
+                >
+                  下一頁
+                </button>
+              </div>
+            </div>
           )}
         </div>
       </div>

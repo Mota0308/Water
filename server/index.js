@@ -62,6 +62,7 @@ import {
   setTransferInventoryQuantities,
   listTransferStockAdjustments,
   listTransferProducts,
+  listTransferProductsPage,
   updateTransferProduct,
   deleteTransferProduct,
   listTransferProductChanges,
@@ -883,9 +884,22 @@ app.put('/api/transfer/product-options', requireAuth, async (req, res) => {
   }
 });
 
-app.get('/api/transfer/products', requireAuth, async (_req, res) => {
+app.get('/api/transfer/products', requireAuth, async (req, res) => {
   try {
     const options = await getTransferProductOptions();
+    const paged = req.query.page != null || req.query.limit != null;
+    if (paged) {
+      const page = await listTransferProductsPage(req.query);
+      res.json({
+        ...page,
+        attributes: TRANSFER_PRODUCT_ATTR_DEFS,
+        brands: options.brands,
+        colors: options.colors,
+        sizeOptions: options.sizeOptions,
+        categories: page.categories && page.categories.length ? page.categories : options.categories,
+      });
+      return;
+    }
     res.json({
       products: await listTransferProducts(),
       attributes: TRANSFER_PRODUCT_ATTR_DEFS,
