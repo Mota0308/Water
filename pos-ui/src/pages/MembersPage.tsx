@@ -36,11 +36,14 @@ const MEMBER_PAGE_SIZE = 50
 
 export function MembersPage() {
   const navigate = useNavigate()
+  const [kwInput, setKwInput] = useState('')
   const [kw, setKw] = useState('')
   const [memberPage, setMemberPage] = useState(1)
+  const [memberTotal, setMemberTotal] = useState(0)
   const [members, setMembers] = useState<PosMember[]>([])
   const [transactions, setTransactions] = useState<PosTransaction[]>([])
   const [selectedId, setSelectedId] = useState('')
+  const [detailMember, setDetailMember] = useState<PosMember | null>(null)
   const [ledger, setLedger] = useState<PosPointLedger[]>([])
   const [canEdit, setCanEdit] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -70,14 +73,19 @@ export function MembersPage() {
     setLoading(true)
     setError('')
     try {
-      const [m, tx] = await Promise.all([
-        apiJson<{ members: PosMember[]; canEdit?: boolean }>(
-          `/api/pos/members?q=${encodeURIComponent(kw)}&includeInactive=1`,
-        ),
-        apiJson<{ transactions: PosTransaction[] }>('/api/pos/transactions'),
-      ])
+      const params = new URLSearchParams({
+        q: kw,
+        includeInactive: '1',
+        page: String(memberPage),
+        pageSize: String(MEMBER_PAGE_SIZE),
+        level: levelFilter,
+        status: statusFilter,
+      })
+      const m = await apiJson<{ members: PosMember[]; canEdit?: boolean; total?: number }>(
+        `/api/pos/members?${params.toString()}`,
+      )
       setMembers(m.members || [])
-      setTransactions(tx.transactions || [])
+      setMemberTotal(Number(m.total) || 0)
       setCanEdit(!!m.canEdit)
       setSelectedId((prev) => prev || m.members?.[0]?.id || '')
     } catch (e) {
@@ -85,28 +93,22 @@ export function MembersPage() {
     } finally {
       setLoading(false)
     }
-  }, [kw])
+  }, [kw, memberPage, levelFilter, statusFilter])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setKw(kwInput.trim()), 300)
+    return () => window.clearTimeout(timer)
+  }, [kwInput])
 
   useEffect(() => {
     void load()
   }, [load])
 
-  const selectedMember = useMemo(
-    () => members.find((member) => member.id === selectedId) || null,
-    [members, selectedId],
-  )
+  const selectedMember = detailMember && detailMember.id === selectedId
+    ? detailMember
+    : members.find((member) => member.id === selectedId) || null
 
-  const selectedReferrerLabel = useMemo(() => {
-    if (!selectedMember) return ''
-    const live = selectedMember.referrerId
-      ? members.find((member) => member.id === selectedMember.referrerId)
-      : null
-    return memberReferrerLabel(
-      live
-        ? { referrerId: live.id, referrerName: live.name, referrerPhone: live.phone }
-        : selectedMember,
-    )
-  }, [members, selectedMember])
+  const selectedReferrerLabel = useMemo(() => memberReferrerLabel(selectedMember), [selectedMember])
 
   useEffect(() => {
     if (!selectedMember) {
@@ -137,12 +139,45 @@ export function MembersPage() {
   }, [])
 
   useEffect(() => {
-    if (selectedId) {
-      void loadLedger(selectedId)
-    } else {
+    if (!selectedId) {
+      setDetailMember(null)
       setReferredMembers([])
+      setTransactions([])
+      return
     }
-  }, [loadLedger, selectedId])
+    let cancelled = false
+    void loadLedger(selectedId)
+    void apiJson<{ member: PosMember }>(`/api/pos/members/${encodeURIComponent(selectedId)}`)
+      .then((res) => {
+        if (!cancelled && res.member) setDetailMember(res.member)
+      })
+      .catch((e) => {
+        if (!cancelled) toast.error(e instanceof Error ? e.message : String(e))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [loadLedger, selectedId, members])
+
+  useEffect(() => {
+    if (!selectedMember?.id) {
+      setTransactions([])
+      return
+    }
+    let cancelled = false
+    const params = new URLSearchParams({ memberId: selectedMember.id })
+    if (selectedMember.phone) params.set('memberPhone', selectedMember.phone)
+    void apiJson<{ transactions: PosTransaction[] }>(`/api/pos/transactions?${params.toString()}`)
+      .then((res) => {
+        if (!cancelled) setTransactions(res.transactions || [])
+      })
+      .catch((e) => {
+        if (!cancelled) toast.error(e instanceof Error ? e.message : String(e))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [selectedMember?.id, selectedMember?.phone])
 
   useEffect(() => {
     const q = addForm.referrerQuery.trim()
@@ -198,24 +233,12 @@ export function MembersPage() {
     }
   }, [referredQuery, showAddReferredDialog])
 
-  const filteredMembers = useMemo(() => {
-    return members.filter((member) => {
-      if (levelFilter !== 'all' && normalizeMemberLevel(member.level) !== levelFilter) return false
-      if (statusFilter === 'active' && member.active === false) return false
-      if (statusFilter === 'inactive' && member.active !== false) return false
-      return true
-    })
-  }, [levelFilter, members, statusFilter])
-
   useEffect(() => {
     setMemberPage(1)
   }, [kw, levelFilter, statusFilter])
 
-  const memberPageCount = Math.max(1, Math.ceil(filteredMembers.length / MEMBER_PAGE_SIZE))
-  const pagedMembers = filteredMembers.slice(
-    (memberPage - 1) * MEMBER_PAGE_SIZE,
-    memberPage * MEMBER_PAGE_SIZE,
-  )
+  const memberPageCount = Math.max(1, Math.ceil(memberTotal / MEMBER_PAGE_SIZE))
+  const pagedMembers = members
 
   const purchases = useMemo(() => {
     if (!selectedMember) return []
@@ -388,8 +411,8 @@ export function MembersPage() {
         </CardHeader>
         <CardContent className="grid gap-3 lg:grid-cols-[minmax(240px,1fr)_180px_180px_auto]">
           <input
-            value={kw}
-            onChange={(e) => setKw(e.target.value)}
+            value={kwInput}
+            onChange={(e) => setKwInput(e.target.value)}
             placeholder="搜尋姓名 / 電話 / 會員編號"
             className={fieldClass()}
           />
@@ -406,7 +429,7 @@ export function MembersPage() {
             <option value="active">啟用中</option>
             <option value="inactive">已停用</option>
           </select>
-          <button type="button" onClick={() => void load()} className={btnClass({ variant: 'outline' })}>
+          <button type="button" onClick={() => setKw(kwInput.trim())} className={btnClass({ variant: 'outline' })}>
             搜尋
           </button>
         </CardContent>
@@ -420,7 +443,7 @@ export function MembersPage() {
           <CardHeader>
             <CardTitle>會員列表</CardTitle>
             <CardDescription>
-              共 {filteredMembers.length} 位會員 · 每頁 {MEMBER_PAGE_SIZE} 位
+              共 {memberTotal} 位會員 · 每頁 {MEMBER_PAGE_SIZE} 位
             </CardDescription>
           </CardHeader>
           <div className="overflow-x-auto">
@@ -454,7 +477,7 @@ export function MembersPage() {
                     </td>
                   </tr>
                 ))}
-                {!filteredMembers.length && !loading && (
+                {!memberTotal && !loading && (
                   <tr>
                     <td colSpan={6} className="px-4 py-12 text-center text-slate-500">
                       沒有符合條件的會員
@@ -464,7 +487,7 @@ export function MembersPage() {
               </tbody>
             </table>
           </div>
-          {filteredMembers.length > MEMBER_PAGE_SIZE && (
+          {memberTotal > MEMBER_PAGE_SIZE && (
             <div className="flex items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-sm">
               <span className="text-slate-500">
                 第 {memberPage} / {memberPageCount} 頁

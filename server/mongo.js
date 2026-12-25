@@ -6536,14 +6536,22 @@ export async function addPosSellable(user, input = {}) {
   return { product: { ...stripPosProduct(doc), stock: stockFromMap(qtyMap, uid, size) } };
 }
 
-export async function listPosTransactions(user) {
+export async function listPosTransactions(user, { memberId, memberPhone } = {}) {
   await connectMongo();
   await ensurePosReady();
   const me = publicUser(user);
   const isAdmin = posIsSystemAdmin(me);
   const stores = posUserStores(me);
   const filter = isAdmin || !stores.length ? {} : { store: { $in: stores } };
-  const docs = await posTransactionsCol().find(filter).sort({ createdAtMs: -1 }).limit(500).toArray();
+  const id = String(memberId || '').trim();
+  const phone = String(memberPhone || '').trim();
+  if (id || phone) {
+    const own = [];
+    if (id) own.push({ memberId: id });
+    if (phone) own.push({ memberPhone: phone });
+    filter.$and = [...(filter.$and || []), { $or: own }];
+  }
+  const docs = await posTransactionsCol().find(filter).sort({ createdAtMs: -1 }).limit(id || phone ? 100 : 500).toArray();
   return { transactions: docs.map(stripPosTransaction), stores, canManage: posCanManageCatalog(me), canReset: isAdmin };
 }
 
@@ -8842,7 +8850,17 @@ function membersCol() {
 function memberPointsCol() {
   return db.collection('pos_member_points');
 }
+let membersReadyPromise = null;
 async function ensureMembersReady() {
+  if (!membersReadyPromise) {
+    membersReadyPromise = ensureMembersReadyOnce().catch((err) => {
+      membersReadyPromise = null;
+      throw err;
+    });
+  }
+  return membersReadyPromise;
+}
+async function ensureMembersReadyOnce() {
   await membersCol().createIndex({ phone: 1 }, { unique: true });
   try {
     await membersCol().createIndex({ id: 1 }, { unique: true });
@@ -8851,6 +8869,8 @@ async function ensureMembersReady() {
   }
   await membersCol().createIndex({ memberNo: 1 });
   await membersCol().createIndex({ name: 1 });
+  await membersCol().createIndex({ id: 1, name: 1 });
+  await membersCol().createIndex({ active: 1, id: 1, name: 1 });
   await membersCol().createIndex({ active: 1, updatedAtMs: -1 });
   await memberPointsCol().createIndex({ memberId: 1, createdAtMs: -1 });
   await memberPointsCol().createIndex({ id: 1 }, { unique: true });
@@ -8867,6 +8887,27 @@ async function ensureMembersReady() {
   await membersCol().updateMany({ level: '一般會員' }, { $set: { level: '普通會員' } });
   await membersCol().updateMany({ level: { $in: ['VIP 會員', 'VIP', 'vip'] } }, { $set: { level: '尊貴會員' } });
 }
+function memberLevelFilter(level) {
+  const id = String(level || '').trim();
+  if (!id || id === 'all') return null;
+  if (id === '尊貴會員') return { level: { $in: ['尊貴會員', 'VIP 會員', 'VIP', 'vip'] } };
+  if (id === '普通會員') return { level: { $in: ['普通會員', '一般會員'] } };
+  if (id === '新會員') return { level: { $in: ['新會員', ''] } };
+  return { level: id };
+}
+const MEMBER_LIST_PROJECTION = {
+  id: 1,
+  memberNo: 1,
+  name: 1,
+  phone: 1,
+  level: 1,
+  points: 1,
+  active: 1,
+  referrerId: 1,
+  referrerName: 1,
+  referrerPhone: 1,
+  referrer: 1,
+};
 function stripMember(doc, ctx = {}) {
   if (!doc) return null;
   const { _id, ...rest } = doc;
@@ -9139,11 +9180,16 @@ async function applyMemberPoints({
   };
 }
 
-export async function listMembers(user, { q, includeInactive } = {}) {
+export async function listMembers(user, { q, includeInactive, page, pageSize, level, status } = {}) {
   await connectMongo();
   await ensureMembersReady();
   const filter = {};
-  if (!includeInactive) filter.active = { $ne: false };
+  const statusKey = String(status || '').trim();
+  if (statusKey === 'active') filter.active = { $ne: false };
+  else if (statusKey === 'inactive') filter.active = false;
+  else if (!includeInactive) filter.active = { $ne: false };
+  const levelFilter = memberLevelFilter(level);
+  if (levelFilter) Object.assign(filter, levelFilter);
   const kw = String(q || '').trim();
   if (kw) {
     const phone = normalizeMemberPhone(kw);
@@ -9157,11 +9203,23 @@ export async function listMembers(user, { q, includeInactive } = {}) {
       { remark: { $regex: escaped, $options: 'i' } },
     ];
   }
-  const docs = await membersCol().find(filter).sort({ id: 1, name: 1 }).limit(10000).toArray();
+  const paged = page != null && page !== '' || pageSize != null && pageSize !== '';
+  const size = Math.min(100, Math.max(1, Number(pageSize) || 50));
+  const pageNum = Math.max(1, Number(page) || 1);
+  const query = membersCol().find(filter).sort({ id: 1, name: 1 });
+  if (paged) query.project(MEMBER_LIST_PROJECTION).skip((pageNum - 1) * size).limit(size);
+  else query.limit(10000);
+  const [total, docs] = await Promise.all([
+    paged ? membersCol().countDocuments(filter) : Promise.resolve(0),
+    query.toArray(),
+  ]);
   const holidayDates = await holidayDatesNow();
   const at = new Date();
   return {
     members: docs.map((d) => stripMember(d, { holidayDates, at })),
+    total: paged ? total : docs.length,
+    page: paged ? pageNum : 1,
+    pageSize: paged ? size : docs.length,
     canEdit: posCanManageCatalog(user),
     levels: MEMBER_LEVELS,
   };

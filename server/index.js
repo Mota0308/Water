@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import zlib from 'zlib';
 import express from 'express';
 import { renderHoldPdf } from './holdPdf.js';
 import { buildRosterPdfTable, renderRosterPdf } from './rosterPdf.js';
@@ -356,6 +357,24 @@ app.post('/api/payments/stripe/webhook', express.raw({ type: 'application/json' 
   }
 });
 app.use(express.json({ limit: '8mb' }));
+app.use((req, res, next) => {
+  const accept = String(req.headers['accept-encoding'] || '');
+  if (!accept.includes('gzip')) return next();
+  const sendJson = res.json.bind(res);
+  res.json = (body) => {
+    const raw = Buffer.from(JSON.stringify(body));
+    if (raw.length < 1024) return sendJson(body);
+    zlib.gzip(raw, (err, buf) => {
+      if (err || res.headersSent) return sendJson(body);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.end(buf);
+    });
+    return res;
+  };
+  next();
+});
 
 function parseCookies(req) {
   const header = req.headers.cookie || '';
@@ -1076,7 +1095,10 @@ app.get('/api/pos/products', requireAuth, async (req, res) => {
 
 app.get('/api/pos/transactions', requireAuth, async (req, res) => {
   try {
-    res.json(await listPosTransactions(req.user));
+    res.json(await listPosTransactions(req.user, {
+      memberId: req.query?.memberId,
+      memberPhone: req.query?.memberPhone,
+    }));
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: String(e.message || e) });
@@ -1302,6 +1324,10 @@ app.get('/api/pos/members', requireAuth, async (req, res) => {
       await listMembers(req.user, {
         q: req.query?.q,
         includeInactive: String(req.query?.includeInactive || '') === '1',
+        page: req.query?.page,
+        pageSize: req.query?.pageSize,
+        level: req.query?.level,
+        status: req.query?.status,
       })
     );
   } catch (e) {
