@@ -6578,7 +6578,12 @@ export async function getPosTransaction(user, id) {
     const stores = posUserStores(me);
     if (stores.length && !stores.includes(doc.store)) throw new Error('無權查看此交易');
   }
-  return stripPosTransaction(doc);
+  const tx = stripPosTransaction(doc);
+  if (!tx.memberNo && (tx.memberId || tx.memberPhone)) {
+    const member = (await findMemberDoc(tx.memberId)) || (await findMemberDoc(tx.memberPhone));
+    tx.memberNo = String(member?.memberNo || member?.id || tx.memberId || '');
+  }
+  return tx;
 }
 
 export async function adjustPosProduct(user, productId, patch = {}) {

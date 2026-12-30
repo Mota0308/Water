@@ -2,14 +2,16 @@ import type { PosTransaction } from '@/lib/types'
 
 function money(n: number | undefined) {
   const x = Number(n)
-  return (Number.isFinite(x) ? x : 0).toFixed(2)
+  if (!Number.isFinite(x)) return '0'
+  const rounded = Math.round(Math.abs(x))
+  return String(x < 0 && rounded ? -rounded : rounded)
 }
 
 function MetaRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-3 py-0.5 text-[13px]">
-      <span className="text-slate-600">{label}</span>
-      <span className="min-w-0 break-all text-right font-semibold">{value}</span>
+      <span className="text-black">{label}</span>
+      <span className="min-w-0 break-all text-right">{value}</span>
     </div>
   )
 }
@@ -25,8 +27,9 @@ function SumRow({ label, value, strong }: { label: string; value: number | undef
 
 export function ReceiptSlip({ tx, sample }: { tx: PosTransaction; sample?: boolean }) {
   const extra = tx as PosTransaction & { collected?: number; accountBalance?: number; paid?: number }
+  const memberNo = String(tx.memberNo || tx.memberId || '').trim()
   return (
-    <div className="receipt-slip mx-auto w-full max-w-[520px] bg-white p-4 text-slate-900">
+    <div className="receipt-slip mx-auto w-full max-w-[520px] bg-white p-4 font-bold text-black">
       {sample ? (
         <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-center text-xs text-amber-800">
           收據樣本｜僅供查看格式，不會產生交易或扣庫存
@@ -35,9 +38,9 @@ export function ReceiptSlip({ tx, sample }: { tx: PosTransaction; sample?: boole
       <div className="mb-3 text-center">
         <div className="text-lg font-bold tracking-wide">Water Sports S.H.</div>
         <div className="mt-0.5 text-sm font-bold">SHAREmall</div>
-        <div className="mt-1.5 text-xs text-slate-600">灣仔｜荔枝角｜屯門｜觀塘｜中轉倉｜國內倉</div>
-        <div className="text-xs text-slate-600">生活用品專賣店</div>
-        <div className="mt-1.5 text-[11px] leading-5 text-slate-500">
+        <div className="mt-1.5 text-xs text-black">灣仔｜荔枝角｜屯門｜觀塘｜中轉倉｜國內倉</div>
+        <div className="text-xs text-black">生活用品專賣店</div>
+        <div className="mt-1.5 text-[11px] leading-5 text-black">
           WhatsApp: 61231104
           <br />
           watersports0227@gmail.com
@@ -53,10 +56,8 @@ export function ReceiptSlip({ tx, sample }: { tx: PosTransaction; sample?: boole
         <MetaRow label="訂單狀態" value={tx.orderStatus || tx.status || ''} />
         <MetaRow label="讀取單號" value={tx.invoiceNo || ''} />
         <MetaRow label="員工" value={tx.staffName || tx.cashierName || '—'} />
-        <MetaRow label="備註" value={tx.remark || tx.memberName || '—'} />
-        {tx.memberName ? (
-          <MetaRow label="會員" value={`${tx.memberName}${tx.memberPhone ? `｜${tx.memberPhone}` : ''}${tx.memberLevel ? `｜${tx.memberLevel}` : ''}`} />
-        ) : null}
+        <MetaRow label="備註" value={tx.remark || '—'} />
+        {memberNo ? <MetaRow label="會員編號" value={memberNo} /> : null}
         {(Number(tx.memberDiscount) || 0) > 0 ? (
           <MetaRow
             label="會員折扣"
@@ -73,7 +74,7 @@ export function ReceiptSlip({ tx, sample }: { tx: PosTransaction; sample?: boole
           />
         ) : null}
       </div>
-      <div className="mb-2.5 border-b border-dashed border-slate-400 pb-2.5 text-[11px] leading-5 text-slate-500">
+      <div className="mb-2.5 border-b border-dashed border-slate-400 pb-2.5 text-[11px] leading-5 text-black">
         • 此單為雲端電子收據（對齊門市熱感單格式）
         <br />
         • 顯示價格為折後價
@@ -85,9 +86,9 @@ export function ReceiptSlip({ tx, sample }: { tx: PosTransaction; sample?: boole
       <table className="mb-2.5 w-full text-[13px]">
         <thead>
           <tr className="border-b border-slate-200 text-left">
-            <th className="w-12 py-1 text-center font-medium">Qty</th>
-            <th className="py-1 font-medium">商品名稱</th>
-            <th className="w-20 py-1 text-right font-medium">總計(HKD)</th>
+            <th className="w-12 py-1 text-center font-bold">Qty</th>
+            <th className="py-1 font-bold">商品名稱</th>
+            <th className="w-20 py-1 text-right font-bold">總計(HKD)</th>
           </tr>
         </thead>
         <tbody>
@@ -96,7 +97,7 @@ export function ReceiptSlip({ tx, sample }: { tx: PosTransaction; sample?: boole
               <td className="py-1.5 text-center">{it.qty}</td>
               <td className="py-1.5">
                 {it.name} ({it.sku})
-                <div className="text-xs text-slate-500">- 尺寸: {it.size}</div>
+                <div className="text-xs text-black">- 尺寸: {it.size}</div>
               </td>
               <td className="py-1.5 text-right tabular-nums">{money(it.lineTotal)}</td>
             </tr>
@@ -127,6 +128,7 @@ export const SAMPLE_RECEIPT: PosTransaction & { collected: number; accountBalanc
   paymentMethodName: '現金',
   paymentStatus: '已付款',
   orderStatus: '訂單已完成（觀塘店）',
+  memberNo: '00012345',
   memberName: '陳大文',
   memberPhone: '91234567',
   memberLevel: '普通會員',

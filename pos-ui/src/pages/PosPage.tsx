@@ -17,7 +17,8 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiJson, fileUrl } from '@/lib/api'
-import { compareProductSizes, formatHKD, formatHKDWhole } from '@/lib/format'
+import { compareProductSizes, formatHKDWhole } from '@/lib/format'
+import { PaymentLogo } from '@/components/PaymentLogo'
 import { cn } from '@/lib/utils'
 import type { PosCartLine, PosMember, PosProduct, PointsSettings } from '@/lib/types'
 import { PAYMENT_METHODS } from '@/lib/types'
@@ -938,7 +939,7 @@ export function PosPage() {
               const prices = group.items.map((item) => resolveMemberUnitPrice(item, salePricing))
               const minPrice = prices.length ? Math.min(...prices) : 0
               const maxPrice = prices.length ? Math.max(...prices) : 0
-              const priceLabel = minPrice === maxPrice ? formatHKD(minPrice) : `${formatHKD(minPrice)}起`
+              const priceLabel = minPrice === maxPrice ? formatHKDWhole(minPrice) : `${formatHKDWhole(minPrice)}起`
               return (
                 <button
                   key={group.id}
@@ -1097,12 +1098,12 @@ export function PosPage() {
                         {Math.abs(lineSaleUnit(item) - item.unitPrice) > 0.001 ? (
                           <div>
                             <div className="text-xs font-normal text-slate-400 line-through">
-                              {formatHKD(item.unitPrice * item.qty)}
+                              {formatHKDWhole(item.unitPrice * item.qty)}
                             </div>
-                            <div>{formatHKD(lineSaleUnit(item) * item.qty)}</div>
+                            <div>{formatHKDWhole(lineSaleUnit(item) * item.qty)}</div>
                           </div>
                         ) : (
-                          formatHKD(item.unitPrice * item.qty)
+                          formatHKDWhole(item.unitPrice * item.qty)
                         )}
                       </div>
                     </div>
@@ -1175,7 +1176,7 @@ export function PosPage() {
                       </button>
                     </div>
                     <div className="space-y-1 text-[11px] text-slate-500">
-                      <p>每 {n} 分＝$1，預估折抵 {formatHKD(pointsDiscount)}</p>
+                      <p>每 {n} 分＝$1，預估折抵 {formatHKDWhole(pointsDiscount)}</p>
                       <p>
                         須為 {n} 倍數，最多可用 {(Number(member.points) || 0).toLocaleString()} 分，本單最多折抵{' '}
                         {maxRedeemable.toLocaleString()} 分
@@ -1184,7 +1185,7 @@ export function PosPage() {
                     <div className="flex justify-between">
                       <span className="text-slate-500">折抵積分</span>
                       <span className="font-medium text-sky-700 tabular-nums">
-                        {pointsToRedeem.toLocaleString()} = -{formatHKD(pointsDiscount)}
+                        {pointsToRedeem.toLocaleString()} = -{formatHKDWhole(pointsDiscount)}
                       </span>
                     </div>
                   </div>
@@ -1215,7 +1216,7 @@ export function PosPage() {
         <div className="flex-1 space-y-2 overflow-y-auto p-3 text-sm">
           <div className="flex justify-between">
             <span className="text-slate-500">商品小計</span>
-            <span className="tabular-nums">{formatHKD(subtotal)}</span>
+            <span className="tabular-nums">{formatHKDWhole(subtotal)}</span>
           </div>
           <div className="space-y-1">
             <div className="flex items-center justify-between gap-2">
@@ -1245,7 +1246,7 @@ export function PosPage() {
             {promoQuote.applied ? (
               <div className="rounded-md bg-emerald-50 px-2 py-1.5 text-[12px] text-emerald-800">
                 已套用套裝：{String(promoQuote.applied.name || '')}
-                {`｜${Number(promoQuote.applied.buyQty) || ''}件 $${Number(promoQuote.applied.fixedTotal) || ''}`}
+                {`｜${Number(promoQuote.applied.buyQty) || ''}件 $${Math.round(Number(promoQuote.applied.fixedTotal)) || ''}`}
                 {Number(promoQuote.applied.sets) > 1 ? ` ×${Number(promoQuote.applied.sets)}` : ''}
               </div>
             ) : null}
@@ -1258,7 +1259,7 @@ export function PosPage() {
           {pointsDiscount > 0 && (
             <div className="flex justify-between text-red-600">
               <span>積分折抵</span>
-              <span className="tabular-nums">-{formatHKD(pointsDiscount)}</span>
+              <span className="tabular-nums">-{formatHKDWhole(pointsDiscount)}</span>
             </div>
           )}
           <div className="flex justify-between border-t border-slate-100 pt-2 text-base font-semibold">
@@ -1372,7 +1373,7 @@ export function PosPage() {
                     </div>
                     <div className="shrink-0 text-right">
                       <p className="text-sm font-semibold text-sky-700">
-                        {formatHKD(resolveMemberUnitPrice(item, salePricing))}
+                        {formatHKDWhole(resolveMemberUnitPrice(item, salePricing))}
                       </p>
                       <p className={cn('text-[11px]', avail <= 0 ? 'text-red-600' : 'text-slate-400')}>
                         {avail <= 0 ? '缺貨' : '點擊加入'}
@@ -1538,7 +1539,7 @@ export function PosPage() {
                             </p>
                             <p className="mt-1 text-xs text-slate-500">
                               {draft.createdByName || '未知建立者'} · {draft.store}店 · {(draft.itemCount || 0).toLocaleString()} 件
-                              · {formatHKD(draft.subtotal || 0)}
+                              · {formatHKDWhole(draft.subtotal || 0)}
                             </p>
                             <p className="mt-1 text-xs text-slate-700">
                               會員電話：{draft.memberPhone || '未登入會員'}
@@ -1594,13 +1595,14 @@ export function PosPage() {
                   type="button"
                   onClick={() => setPaymentMethod(pm.id)}
                   className={cn(
-                    'h-11 rounded-md border text-sm font-medium',
+                    'flex min-h-12 items-center gap-2 rounded-md border px-2 py-1.5 text-left text-sm font-medium',
                     paymentMethod === pm.id
                       ? 'border-sky-500 bg-sky-50 text-sky-800'
                       : 'border-slate-200 hover:bg-slate-50',
                   )}
                 >
-                  {pm.name}
+                  <PaymentLogo method={pm.id} />
+                  <span className="min-w-0 leading-tight">{pm.name}</span>
                 </button>
               ))}
             </div>
@@ -1637,7 +1639,7 @@ export function PosPage() {
                 <label className="text-xs text-slate-500">實收現金</label>
                 <input
                   type="number"
-                  step="0.01"
+                  step="1"
                   value={cashReceived}
                   onChange={(e) => setCashReceived(e.target.value)}
                   className="h-10 w-full rounded-md border border-slate-200 px-3 text-sm"
@@ -1645,7 +1647,7 @@ export function PosPage() {
                 <div className="flex justify-between text-sm">
                   <span className="text-slate-500">找續</span>
                   <span className={cn('font-semibold tabular-nums', change < 0 && 'text-red-600')}>
-                    {formatHKD(change)}
+                    {formatHKDWhole(change)}
                   </span>
                 </div>
               </div>
